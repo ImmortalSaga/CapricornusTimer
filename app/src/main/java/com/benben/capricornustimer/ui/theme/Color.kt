@@ -4,7 +4,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import com.benben.capricornustimer.data.SUBTASK_SHADE_BASE
 
 // ---------- 品牌基础色：暖纸色与墨色 ----------
 val Ink = Color(0xFF1B211F)
@@ -49,5 +51,28 @@ fun rememberTaskAccents(): List<Color> {
     return remember(dark) { if (dark) DarkTaskAccents else LightTaskAccents }
 }
 
+/** 子任务可选的父色系 4 个亮度档位（colorIndex = 8..11），只改变父色亮度、不改变色相。 */
+val SubtaskShadeNames = listOf("浅一档", "浅半档", "深半档", "深一档")
+
+private val ShadeLightTarget = Color(0xFFFFFBF2)
+private val ShadeDarkTarget = Color(0xFF121816)
+
+fun shadeAccent(base: Color, shade: Int): Color = when (Math.floorMod(shade, 4)) {
+    0 -> lerp(base, ShadeLightTarget, 0.42f)
+    1 -> lerp(base, ShadeLightTarget, 0.22f)
+    2 -> lerp(base, ShadeDarkTarget, 0.22f)
+    else -> lerp(base, ShadeDarkTarget, 0.42f)
+}
+
 fun taskAccentAt(index: Int, accents: List<Color>): Color =
     accents[Math.floorMod(index, accents.size)]
+
+/**
+ * 解析任务颜色：顶层任务与旧数据使用 0..7 基础色；
+ * 子任务若使用 8..11，则基于父任务的基础色做同色系亮度偏移。
+ */
+fun resolvedTaskAccent(colorIndex: Int, parentColorIndex: Int?, accents: List<Color>): Color {
+    if (colorIndex in accents.indices) return accents[colorIndex]
+    val parentBase = accents[Math.floorMod(parentColorIndex ?: 0, accents.size)]
+    return shadeAccent(parentBase, colorIndex - SUBTASK_SHADE_BASE)
+}

@@ -35,7 +35,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +47,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.collectAsState
 import com.benben.capricornustimer.AppTab
 import com.benben.capricornustimer.TimerViewModel
+import com.benben.capricornustimer.data.SUBTASK_SHADE_BASE
+import com.benben.capricornustimer.data.SUBTASK_SHADE_COUNT
+import com.benben.capricornustimer.data.TASK_COLOR_COUNT
 import com.benben.capricornustimer.data.Task
 import com.benben.capricornustimer.domain.TimeCalculator
 import com.benben.capricornustimer.domain.TimeMath
@@ -67,17 +69,14 @@ fun CapricornusTimerApp(viewModel: TimerViewModel) {
     var editorRequest by remember { mutableStateOf<EditorRequest?>(null) }
     var pendingDelete by remember { mutableStateOf<Task?>(null) }
     var pendingConvert by remember { mutableStateOf<TopLevelSummary?>(null) }
-    var detailTaskId by rememberSaveable { mutableStateOf<Long?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     // 以秒为单位做记忆化：计时显示精确到秒，无需在 300ms 的刷新中重复聚合。
     val nowSecond = state.now / 1000L
     val zone = ZoneId.systemDefault()
-    val todayOverview = remember(state.tasks, state.sessions, nowSecond) {
-        TimeCalculator.buildToday(state.tasks, state.sessions, state.now, zone)
-    }
-    val statsOverview = remember(state.tasks, state.sessions, nowSecond) {
-        TimeCalculator.buildStats(state.tasks, state.sessions, state.now, zone)
+    val resetHour = state.settings.resetHour
+    val todayOverview = remember(state.tasks, state.sessions, nowSecond, resetHour) {
+        TimeCalculator.buildToday(state.tasks, state.sessions, state.now, zone, resetHour)
     }
 
     LaunchedEffect(state.errorMessage) {
@@ -165,6 +164,7 @@ fun CapricornusTimerApp(viewModel: TimerViewModel) {
                         AppTab.TODAY -> TodayScreen(
                             today = todayOverview,
                             now = state.now,
+                            resetHour = resetHour,
                             collapsedParents = state.collapsedParents,
                             onToggleTimer = viewModel::toggleTimer,
                             onToggleExpand = viewModel::toggleParentExpanded,
@@ -181,23 +181,19 @@ fun CapricornusTimerApp(viewModel: TimerViewModel) {
                         )
 
                         AppTab.STATS -> StatsScreen(
-                            stats = statsOverview,
-                            onTaskClick = { taskId -> detailTaskId = taskId },
+                            tasks = state.tasks,
+                            sessions = state.sessions,
+                            now = state.now,
+                            resetHour = resetHour,
+                        )
+
+                        AppTab.SETTINGS -> SettingsScreen(
+                            settings = state.settings,
+                            onThemeModeChange = viewModel::setThemeMode,
+                            onXianxiaChange = viewModel::setXianxiaMode,
                         )
                     }
                 }
-            }
-
-            // 统计页点击排行后展示的任务详情
-            val detailSummary = detailTaskId?.let { id ->
-                statsOverview.ranking.firstOrNull { it.task.id == id }
-            }
-            if (detailSummary != null) {
-                TaskDetailSheet(
-                    summary = detailSummary,
-                    today = todayOverview.day,
-                    onDismiss = { detailTaskId = null },
-                )
             }
         }
     }
@@ -205,16 +201,23 @@ fun CapricornusTimerApp(viewModel: TimerViewModel) {
     // 新建 / 添加子任务 / 编辑
     editorRequest?.let { request ->
         val editing = request.existing
+        val parentColorIndex = when {
+            editing?.parentId != null -> state.tasks.firstOrNull { it.id == editing.parentId }?.colorIndex
+            request.parent != null -> request.parent.task.colorIndex
+            else -> null
+        }
         val defaultColor = when {
             editing != null -> editing.colorIndex
-            request.parent != null -> (request.parent.task.colorIndex + 1 + request.parent.children.size) % 8
-            else -> (state.tasks.count { it.parentId == null } + 2) % 8
+            request.parent != null -> SUBTASK_SHADE_BASE + (request.parent.children.size % SUBTASK_SHADE_COUNT)
+            else -> (state.tasks.count { it.parentId == null } + 2) % TASK_COLOR_COUNT
         }
         TaskEditorSheet(
             existing = editing,
             parentTitle = request.parent?.task?.title,
+            parentColorIndex = parentColorIndex,
             defaultColorIndex = defaultColor,
             todayEpochDay = todayOverview.day.toEpochDay(),
+            resetHour = resetHour,
             onDismiss = { editorRequest = null },
             onSubmit = { result ->
                 if (editing != null) {
@@ -224,6 +227,7 @@ fun CapricornusTimerApp(viewModel: TimerViewModel) {
                         colorIndex = result.colorIndex,
                         repeatMask = result.repeatMask,
                         onceDay = result.onceDay,
+                        dailyGoalMin = result.dailyGoalMin,
                     )
                 } else {
                     viewModel.createTask(
@@ -233,6 +237,7 @@ fun CapricornusTimerApp(viewModel: TimerViewModel) {
                         repeatMask = result.repeatMask,
                         onceDay = result.onceDay,
                         isProject = result.isBigTask,
+                        dailyGoalMin = result.dailyGoalMin,
                     )
                 }
                 editorRequest = null

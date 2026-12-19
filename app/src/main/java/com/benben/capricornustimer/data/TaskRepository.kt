@@ -48,10 +48,10 @@ class TaskRepository(context: Context) {
     }
 
     /**
-     * 跨零点自动收口：任何在上一个自然日开始的未结束计时，都在开始当天的下一个零点结束。
-     * 这样即使用户隔天才重新打开应用，昨天的时长完整保留，今天从零开始。
+     * 跨重置点自动收口：任何在上一个逻辑日开始的未结束计时，都在开始当天的下一个重置点结束
+     * （零点重置时为次日 00:00，修仙模式为次日 04:00）。这样昨天的时长完整保留，今天从零开始。
      */
-    fun reconcileOpenSessions(now: Long) {
+    fun reconcileOpenSessions(now: Long, resetHour: Int = 0) {
         val db = helper.writableDatabase
         val stale = mutableListOf<Pair<Long, Long>>()
         db.query(
@@ -66,18 +66,18 @@ class TaskRepository(context: Context) {
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
                 val startedAt = cursor.getLong(1)
-                val midnight = TimeMath.firstMidnightAfter(startedAt, zone)
-                if (midnight <= now) {
-                    stale.add(id to midnight)
+                val resetAt = TimeMath.firstResetAfter(startedAt, zone, resetHour)
+                if (resetAt <= now) {
+                    stale.add(id to resetAt)
                 }
             }
         }
         if (stale.isEmpty()) return
         db.inTransaction {
-            for ((id, midnight) in stale) {
+            for ((id, resetAt) in stale) {
                 db.execSQL(
                     "UPDATE sessions SET ended_at = MAX(started_at, ?) WHERE id = ? AND ended_at IS NULL",
-                    arrayOf<Any>(midnight, id),
+                    arrayOf<Any>(resetAt, id),
                 )
             }
         }
@@ -86,6 +86,7 @@ class TaskRepository(context: Context) {
     /**
      * 新建顶层任务或子任务。
      * 往一个普通任务下添加第一个子任务时，它会自动升级为大任务；若它正在计时，会先停止。
+     * 顶层任务只能使用 8 种基础色；子任务额外允许 8..11 的父色系亮度档位。
      */
     fun addTask(
         title: String,
@@ -94,7 +95,9 @@ class TaskRepository(context: Context) {
         repeatMask: Int,
         onceDay: Long?,
         isProject: Boolean,
+        dailyGoalMin: Int,
         now: Long,
+        resetHour: Int = 0,
     ): Long {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return -1L
@@ -104,16 +107,17 @@ class TaskRepository(context: Context) {
                 val values = ContentValues().apply {
                     putNull("parent_id")
                     put("title", cleanTitle)
-                    put("color_index", colorIndex.coerceIn(0, 7))
+                    put("color_index", colorIndex.coerceIn(0, TASK_COLOR_COUNT - 1))
                     put("repeat_mask", repeatMask)
                     if (repeatMask == REPEAT_ONCE) {
-                        put("once_day", onceDay ?: todayEpochDay(now))
+                        put("once_day", onceDay ?: todayEpochDay(now, resetHour))
                     } else {
                         putNull("once_day")
                     }
                     put("sort_order", nextSortOrder(db, null))
                     put("created_at", now)
                     put("is_project", if (isProject) 1 else 0)
+                    put("daily_goal_min", dailyGoalMin.coerceIn(0, MAX_DAILY_GOAL_MIN))
                 }
                 db.insertOrThrow("tasks", null, values)
             } else {
@@ -128,12 +132,13 @@ class TaskRepository(context: Context) {
                 val values = ContentValues().apply {
                     put("parent_id", parentId)
                     put("title", cleanTitle)
-                    put("color_index", colorIndex.coerceIn(0, 7))
+                    put("color_index", colorIndex.coerceIn(0, TASK_COLOR_MAX))
                     put("repeat_mask", REPEAT_DAILY)
                     putNull("once_day")
                     put("sort_order", nextSortOrder(db, parentId))
                     put("created_at", now)
                     put("is_project", 0)
+                    put("daily_goal_min", 0)
                 }
                 db.insertOrThrow("tasks", null, values)
             }
@@ -146,20 +151,24 @@ class TaskRepository(context: Context) {
         colorIndex: Int,
         repeatMask: Int,
         onceDay: Long?,
+        dailyGoalMin: Int,
         now: Long,
+        resetHour: Int = 0,
     ) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return
         val db = helper.writableDatabase
         db.inTransaction {
             val existing = findTask(db, taskId) ?: return@inTransaction
+            val isSubtask = existing.parentId != null
             val values = ContentValues().apply {
                 put("title", cleanTitle)
-                put("color_index", colorIndex.coerceIn(0, 7))
+                put("color_index", colorIndex.coerceIn(0, if (isSubtask) TASK_COLOR_MAX else TASK_COLOR_COUNT - 1))
+                put("daily_goal_min", if (isSubtask) 0 else dailyGoalMin.coerceIn(0, MAX_DAILY_GOAL_MIN))
             }
-            if (existing.parentId == null) {
+            if (!isSubtask) {
                 val newOnceDay = if (repeatMask == REPEAT_ONCE) {
-                    onceDay ?: existing.onceDay ?: todayEpochDay(now)
+                    onceDay ?: existing.onceDay ?: todayEpochDay(now, resetHour)
                 } else {
                     null
                 }
@@ -181,15 +190,15 @@ class TaskRepository(context: Context) {
 
     /**
      * 开始计时。只有“叶子任务”（普通任务或子任务）可以计时，大任务本身不计时。
-     * 如果任务当天不在循环计划内，或已在计时，则拒绝开始。
+     * 如果任务在当前逻辑日不在循环计划内，或已在计时，则拒绝开始。
      */
-    fun startTask(taskId: Long, now: Long): Boolean {
+    fun startTask(taskId: Long, now: Long, resetHour: Int = 0): Boolean {
         val db = helper.writableDatabase
         return db.inTransaction {
             val task = findTask(db, taskId) ?: return@inTransaction false
             if (task.isProject || countChildren(db, taskId) > 0) return@inTransaction false
             val top = if (task.parentId == null) task else findTask(db, task.parentId) ?: return@inTransaction false
-            if (!Schedule.isScheduledOn(top, TimeMath.dayOf(now, zone))) return@inTransaction false
+            if (!Schedule.isScheduledOn(top, TimeMath.dayOf(now, zone, resetHour))) return@inTransaction false
             if (hasOpenSession(db, taskId)) return@inTransaction false
             val values = ContentValues().apply {
                 put("task_id", taskId)
@@ -211,7 +220,8 @@ class TaskRepository(context: Context) {
         helper.close()
     }
 
-    private fun todayEpochDay(now: Long): Long = TimeMath.dayOf(now, zone).toEpochDay()
+    private fun todayEpochDay(now: Long, resetHour: Int): Long =
+        TimeMath.dayOf(now, zone, resetHour).toEpochDay()
 
     private fun nextSortOrder(db: SQLiteDatabase, parentId: Long?): Int {
         val sql = if (parentId == null) {
@@ -272,6 +282,7 @@ class TaskRepository(context: Context) {
         sortOrder = getInt(getColumnIndexOrThrow("sort_order")),
         createdAt = getLong(getColumnIndexOrThrow("created_at")),
         isProject = getInt(getColumnIndexOrThrow("is_project")) != 0,
+        dailyGoalMin = getInt(getColumnIndexOrThrow("daily_goal_min")),
     )
 
     private fun Cursor.toSession(): Session = Session(
@@ -294,7 +305,8 @@ class TaskRepository(context: Context) {
 
     companion object {
         private val TASK_COLUMNS = arrayOf(
-            "id", "parent_id", "title", "color_index", "repeat_mask", "once_day", "sort_order", "created_at", "is_project",
+            "id", "parent_id", "title", "color_index", "repeat_mask", "once_day",
+            "sort_order", "created_at", "is_project", "daily_goal_min",
         )
         private val SESSION_COLUMNS = arrayOf("id", "task_id", "started_at", "ended_at")
     }

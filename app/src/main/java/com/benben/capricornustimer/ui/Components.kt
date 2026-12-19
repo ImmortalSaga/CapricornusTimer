@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -41,9 +42,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -53,7 +56,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.benben.capricornustimer.AppTab
 import com.benben.capricornustimer.domain.TimeMath
+import com.benben.capricornustimer.domain.TrendBucket
 import java.time.LocalDate
+import kotlin.math.ceil
 import kotlin.math.max
 
 private val WEEKDAY_CHARS = listOf("一", "二", "三", "四", "五", "六", "日")
@@ -142,6 +147,13 @@ fun FloatingNavBar(
                 onClick = { onSelect(AppTab.STATS) },
                 modifier = Modifier.weight(1f),
             )
+            NavItem(
+                selected = selectedTab == AppTab.SETTINGS,
+                icon = AppIcons.Settings,
+                label = "设置",
+                onClick = { onSelect(AppTab.SETTINGS) },
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
@@ -194,33 +206,42 @@ private fun RowScope.NavItem(
 }
 
 /**
- * 近 7 天柱状图：最右侧固定代表今天，用主题色高亮，并在柱顶标出今日时长。
+ * 通用趋势柱状图：支持日 / 周 / 月分桶，跨度大时自动抽稀 X 轴标签，
+ * 包含今天的桶会用主题色高亮并标出时长。
  */
 @Composable
-fun WeekBarChart(
-    values: List<Long>,
-    days: List<LocalDate>,
+fun TrendBarChart(
+    buckets: List<TrendBucket>,
+    today: LocalDate,
     modifier: Modifier = Modifier,
     accent: Color = MaterialTheme.colorScheme.primary,
-    barAreaHeight: Dp = 124.dp,
+    barAreaHeight: Dp = 132.dp,
 ) {
+    if (buckets.isEmpty()) return
     val colors = MaterialTheme.colorScheme
-    val maxValue = values.maxOrNull() ?: 0L
-    var ready by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { ready = true }
+    val maxValue = buckets.maxOf { it.totalMs }
+    var ready by remember(buckets) { mutableStateOf(false) }
+    LaunchedEffect(buckets) { ready = true }
+
+    val count = buckets.size
+    val labelStep = if (count <= 8) 1 else ceil(count / 6.0).toInt().coerceAtLeast(1)
+    val dense = count > 14
+    val showValueLabel = count <= 8
+    val spacing = if (dense) 2.dp else 4.dp
 
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(spacing),
     ) {
-        values.forEachIndexed { index, value ->
-            val fraction = if (maxValue > 0L) value.toFloat() / maxValue.toFloat() else 0f
+        buckets.forEachIndexed { index, bucket ->
+            val fraction = if (maxValue > 0L) bucket.totalMs.toFloat() / maxValue.toFloat() else 0f
             val animated by animateFloatAsState(
                 targetValue = if (ready) fraction else 0f,
                 animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing),
-                label = "weekBar",
+                label = "trendBar",
             )
-            val isToday = index == values.lastIndex
+            val containsToday = !today.isBefore(bucket.start) && !today.isAfter(bucket.end)
+            val showLabel = index % labelStep == 0 || index == count - 1
             Column(
                 modifier = Modifier.weight(1f),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -235,10 +256,10 @@ fun WeekBarChart(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Bottom,
                     ) {
-                        if (isToday && value > 0L) {
+                        if (containsToday && bucket.totalMs > 0L && showValueLabel) {
                             Text(
-                                text = TimeMath.formatShort(value),
-                                style = MaterialTheme.typography.labelSmall,
+                                text = TimeMath.formatShort(bucket.totalMs),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = if (dense) 9.sp else 11.sp),
                                 fontWeight = FontWeight.Bold,
                                 color = accent,
                                 maxLines = 1,
@@ -247,19 +268,19 @@ fun WeekBarChart(
                             Spacer(Modifier.height(4.dp))
                         }
                         val barHeight = when {
-                            value <= 0L -> 3.dp
-                            else -> max(6f, (barAreaHeight - 24.dp).value * animated.coerceIn(0f, 1f)).dp
+                            bucket.totalMs <= 0L -> 3.dp
+                            else -> max(6f, (barAreaHeight - 26.dp).value * animated.coerceIn(0f, 1f)).dp
                         }
-                        val brush = if (isToday) {
+                        val brush = if (containsToday) {
                             Brush.verticalGradient(listOf(accent, accent.copy(alpha = 0.70f)))
-                        } else if (value > 0L) {
-                            Brush.verticalGradient(listOf(accent.copy(alpha = 0.42f), accent.copy(alpha = 0.20f)))
+                        } else if (bucket.totalMs > 0L) {
+                            Brush.verticalGradient(listOf(accent.copy(alpha = 0.46f), accent.copy(alpha = 0.22f)))
                         } else {
                             Brush.verticalGradient(listOf(colors.outlineVariant, colors.outlineVariant))
                         }
                         Box(
                             modifier = Modifier
-                                .width(if (isToday) 24.dp else 20.dp)
+                                .fillMaxWidth(if (dense) 0.68f else 0.56f)
                                 .height(barHeight)
                                 .clip(RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp, bottomStart = 5.dp, bottomEnd = 5.dp))
                                 .background(brush),
@@ -267,18 +288,110 @@ fun WeekBarChart(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                val weekdayLabel = days.getOrNull(index)?.dayOfWeek?.value
-                    ?.minus(1)
-                    ?.let { WEEKDAY_CHARS.getOrNull(it) }
-                    .orEmpty()
                 Text(
-                    text = if (isToday) "今" else weekdayLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isToday) colors.onSurface else colors.onSurfaceVariant,
+                    text = if (showLabel) bucketLabel(bucket, containsToday, count) else "",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = if (dense) 9.sp else 11.sp,
+                        letterSpacing = 0.sp,
+                    ),
+                    fontWeight = if (containsToday) FontWeight.Bold else FontWeight.Medium,
+                    color = if (containsToday) colors.onSurface else colors.onSurfaceVariant,
                     textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.wrapContentWidth(Alignment.CenterHorizontally, unbounded = true),
                 )
             }
+        }
+    }
+}
+
+private fun bucketLabel(bucket: TrendBucket, isCurrent: Boolean, totalCount: Int): String {
+    val singleDay = bucket.start == bucket.end
+    if (singleDay) {
+        if (totalCount <= 8) {
+            if (isCurrent) return "今"
+            return WEEKDAY_CHARS.getOrNull(bucket.start.dayOfWeek.value - 1).orEmpty()
+        }
+        return bucket.start.dayOfMonth.toString()
+    }
+    if (bucket.start.dayOfMonth == 1) return "${bucket.start.monthValue}月"
+    return "${bucket.start.monthValue}.${bucket.start.dayOfMonth}"
+}
+
+data class DonutSlice(
+    val valueMs: Long,
+    val color: Color,
+)
+
+/** 任务时间占比环形图。 */
+@Composable
+fun ShareDonutChart(
+    slices: List<DonutSlice>,
+    centerLabel: String,
+    centerValue: String,
+    modifier: Modifier = Modifier,
+    strokeWidth: Dp = 20.dp,
+) {
+    val colors = MaterialTheme.colorScheme
+    val total = slices.sumOf { it.valueMs }
+    var ready by remember(slices) { mutableStateOf(false) }
+    LaunchedEffect(slices) { ready = true }
+    val progress by animateFloatAsState(
+        targetValue = if (ready) 1f else 0f,
+        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+        label = "donutProgress",
+    )
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val stroke = strokeWidth.toPx()
+            val diameter = size.minDimension - stroke
+            val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+            val arcSize = Size(diameter, diameter)
+            if (total <= 0L) {
+                drawArc(
+                    color = colors.outlineVariant,
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke),
+                )
+                return@Canvas
+            }
+            val gap = if (slices.size > 1) 2.4f else 0f
+            var start = -90f
+            for (slice in slices) {
+                val sweep = slice.valueMs.toFloat() / total.toFloat() * 360f * progress
+                if (sweep <= 0f) continue
+                drawArc(
+                    color = slice.color,
+                    startAngle = start,
+                    sweepAngle = (sweep - gap).coerceAtLeast(0.6f),
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke),
+                )
+                start += sweep
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = centerLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = centerValue,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = colors.onSurface,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }

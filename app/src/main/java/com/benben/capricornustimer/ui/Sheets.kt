@@ -55,22 +55,37 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.benben.capricornustimer.data.MAX_DAILY_GOAL_MIN
 import com.benben.capricornustimer.data.REPEAT_DAILY
 import com.benben.capricornustimer.data.REPEAT_ONCE
 import com.benben.capricornustimer.data.REPEAT_WEEKDAYS
 import com.benben.capricornustimer.data.REPEAT_WEEKEND
+import com.benben.capricornustimer.data.SUBTASK_SHADE_BASE
+import com.benben.capricornustimer.data.SUBTASK_SHADE_COUNT
+import com.benben.capricornustimer.data.TASK_COLOR_COUNT
+import com.benben.capricornustimer.data.TASK_COLOR_MAX
 import com.benben.capricornustimer.data.Task
+import com.benben.capricornustimer.common.formatRange
+import com.benben.capricornustimer.domain.DateRange
 import com.benben.capricornustimer.domain.Schedule
+import com.benben.capricornustimer.domain.TaskRangeStat
 import com.benben.capricornustimer.domain.TimeMath
-import com.benben.capricornustimer.domain.TopLevelSummary
+import com.benben.capricornustimer.domain.TrendBucket
+import com.benben.capricornustimer.domain.TrendGranularity
+import com.benben.capricornustimer.ui.theme.SubtaskShadeNames
 import com.benben.capricornustimer.ui.theme.TaskAccentNames
 import com.benben.capricornustimer.ui.theme.rememberTaskAccents
+import com.benben.capricornustimer.ui.theme.resolvedTaskAccent
+import com.benben.capricornustimer.ui.theme.shadeAccent
 import com.benben.capricornustimer.ui.theme.taskAccentAt
 import kotlinx.coroutines.delay
 import java.time.LocalDate
+import java.util.Locale
+import kotlin.math.roundToInt
 
 data class TaskEditorResult(
     val title: String,
@@ -78,7 +93,11 @@ data class TaskEditorResult(
     val repeatMask: Int,
     val isBigTask: Boolean,
     val onceDay: Long?,
+    val dailyGoalMin: Int,
 )
+
+private fun resetLabel(resetHour: Int): String =
+    if (resetHour == 0) "零点" else String.format(Locale.US, "%02d:00", resetHour)
 
 /**
  * 新建任务 / 添加子任务 / 编辑任务共用的底部弹窗。
@@ -89,8 +108,10 @@ data class TaskEditorResult(
 fun TaskEditorSheet(
     existing: Task?,
     parentTitle: String?,
+    parentColorIndex: Int?,
     defaultColorIndex: Int,
     todayEpochDay: Long,
+    resetHour: Int = 0,
     onDismiss: () -> Unit,
     onSubmit: (TaskEditorResult) -> Unit,
 ) {
@@ -102,14 +123,24 @@ fun TaskEditorSheet(
     val subtaskMode = existing?.isSubtask ?: (parentTitle != null)
     val showRepeat = !subtaskMode
     val showKindToggle = !editing && !subtaskMode
+    val maxColorIndex = if (subtaskMode) TASK_COLOR_MAX else TASK_COLOR_COUNT - 1
 
     var title by remember { mutableStateOf(existing?.title.orEmpty()) }
     var colorIndex by remember {
-        mutableStateOf((existing?.colorIndex ?: defaultColorIndex).coerceIn(0, accents.lastIndex))
+        mutableStateOf((existing?.colorIndex ?: defaultColorIndex).coerceIn(0, maxColorIndex))
     }
     var repeatMask by remember { mutableStateOf(existing?.repeatMask ?: REPEAT_DAILY) }
     var isBigTask by remember { mutableStateOf(false) }
+    var goalInput by remember {
+        mutableStateOf(
+            existing?.takeIf { !it.isSubtask }?.dailyGoalMin?.takeIf { it > 0 }?.toString().orEmpty(),
+        )
+    }
     val focusRequester = remember { FocusRequester() }
+
+    val parentBaseAccent: Color? = parentColorIndex
+        ?.let { accents[Math.floorMod(it, accents.size)] }
+        ?.takeIf { subtaskMode }
 
     val sheetTitle = when {
         editing && subtaskMode -> "编辑子任务"
@@ -137,6 +168,11 @@ fun TaskEditorSheet(
                 existing?.repeatMask == REPEAT_ONCE && existing.onceDay != null -> existing.onceDay
                 else -> todayEpochDay
             }
+            val goal = if (subtaskMode) {
+                0
+            } else {
+                goalInput.toIntOrNull()?.coerceIn(0, MAX_DAILY_GOAL_MIN) ?: 0
+            }
             onSubmit(
                 TaskEditorResult(
                     title = trimmed,
@@ -144,6 +180,7 @@ fun TaskEditorSheet(
                     repeatMask = if (showRepeat) repeatMask else REPEAT_DAILY,
                     isBigTask = showKindToggle && isBigTask,
                     onceDay = resolvedOnceDay,
+                    dailyGoalMin = goal,
                 ),
             )
         }
@@ -269,40 +306,43 @@ fun TaskEditorSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 accents.forEachIndexed { index, accent ->
-                    val isSelected = index == colorIndex
-                    val checkTint = if (accent.luminance() > 0.5f) Color(0xFF17201E) else Color.White
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .border(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) accent else colors.outlineVariant.copy(alpha = 0.45f),
-                                shape = CircleShape,
+                    ColorCircle(
+                        color = accent,
+                        selected = colorIndex == index,
+                        description = "${TaskAccentNames[index]}色",
+                        onClick = { colorIndex = index },
+                    )
+                }
+            }
+            if (parentBaseAccent != null) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "同父任务色系",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "只调整亮度，保持同一色相",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant.copy(alpha = 0.82f),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (shade in 0 until SUBTASK_SHADE_COUNT) {
+                            val index = SUBTASK_SHADE_BASE + shade
+                            ColorCircle(
+                                color = shadeAccent(parentBaseAccent, shade),
+                                selected = colorIndex == index,
+                                description = "同父色系 ${SubtaskShadeNames[shade]}",
+                                onClick = { colorIndex = index },
+                                diameter = 30,
                             )
-                            .clickable { colorIndex = index }
-                            .semantics {
-                                contentDescription = "${TaskAccentNames[index]}色"
-                                selected = isSelected
-                            }
-                            .padding(4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                                .background(accent),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = AppIcons.Check,
-                                    contentDescription = null,
-                                    tint = checkTint,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
                         }
                     }
                 }
@@ -329,12 +369,13 @@ fun TaskEditorSheet(
                     }
                 }
                 Spacer(Modifier.height(9.dp))
+                val label = resetLabel(resetHour)
                 Text(
                     text = when (repeatMask) {
                         REPEAT_ONCE -> "只在创建当天出现在「今日」列表，不会每天循环。"
-                        REPEAT_WEEKDAYS -> "周一至周五自动出现在今日列表，今日时长每天零点清零。"
-                        REPEAT_WEEKEND -> "周六、周日自动出现，今日时长每天零点清零。"
-                        else -> "每天零点清零今日时长并重新开始，历史累计会一直保留。"
+                        REPEAT_WEEKDAYS -> "周一至周五自动出现在今日列表，今日时长每天${label}清零。"
+                        REPEAT_WEEKEND -> "周六、周日自动出现，今日时长每天${label}清零。"
+                        else -> "每天${label}清零今日时长并重新开始，历史累计会一直保留。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
@@ -350,6 +391,80 @@ fun TaskEditorSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                     lineHeight = 18.sp,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+            }
+
+            if (!subtaskMode) {
+                Spacer(Modifier.height(18.dp))
+                FieldLabel("每日目标（可选）")
+                OutlinedTextField(
+                    value = goalInput,
+                    onValueChange = { input ->
+                        goalInput = input.filter { it.isDigit() }.take(4)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    placeholder = {
+                        Text(
+                            text = "不设置",
+                            color = colors.onSurfaceVariant.copy(alpha = 0.65f),
+                        )
+                    },
+                    suffix = {
+                        Text(
+                            text = "分钟 / 天",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant,
+                        )
+                    },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = colors.onSurface,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.outlineVariant,
+                        focusedContainerColor = colors.surfaceContainerLowest,
+                        unfocusedContainerColor = colors.surfaceContainerLowest,
+                        cursorColor = colors.primary,
+                        focusedTextColor = colors.onSurface,
+                        unfocusedTextColor = colors.onSurface,
+                        focusedPlaceholderColor = colors.onSurfaceVariant.copy(alpha = 0.65f),
+                        unfocusedPlaceholderColor = colors.onSurfaceVariant.copy(alpha = 0.65f),
+                    ),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(30, 60, 90, 120).forEach { minutes ->
+                        GoalPresetChip(
+                            label = "${minutes}分",
+                            selected = goalInput == minutes.toString(),
+                            onClick = { goalInput = minutes.toString() },
+                        )
+                    }
+                    GoalPresetChip(
+                        label = "清除",
+                        selected = false,
+                        onClick = { goalInput = "" },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (isBigTask) {
+                        "大任务的目标按全部子任务合计时长计算，并按循环计划天数累计为区间目标。"
+                    } else {
+                        "目标按循环计划天数累计到统计区间（例如工作日只计周一至周五）；留空表示不设目标。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    lineHeight = 17.sp,
                     modifier = Modifier.padding(horizontal = 2.dp),
                 )
             }
@@ -382,6 +497,79 @@ fun TaskEditorSheet(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ColorCircle(
+    color: Color,
+    selected: Boolean,
+    description: String,
+    onClick: () -> Unit,
+    diameter: Int = 34,
+) {
+    val colors = MaterialTheme.colorScheme
+    val checkTint = if (color.luminance() > 0.5f) Color(0xFF17201E) else Color.White
+    Box(
+        modifier = Modifier
+            .size(diameter.dp)
+            .clip(CircleShape)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) color else colors.outlineVariant.copy(alpha = 0.45f),
+                shape = CircleShape,
+            )
+            .clickable { onClick() }
+            .semantics {
+                contentDescription = description
+                this.selected = selected
+            }
+            .padding(4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(color),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = AppIcons.Check,
+                    contentDescription = null,
+                    tint = checkTint,
+                    modifier = Modifier.size(if (diameter >= 34) 15.dp else 13.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoalPresetChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) colors.primaryContainer else colors.surfaceContainerLowest,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) colors.primary.copy(alpha = 0.55f) else colors.outlineVariant.copy(alpha = 0.65f),
+        ),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            maxLines = 1,
+        )
     }
 }
 
@@ -507,20 +695,25 @@ private fun RepeatOption(
 }
 
 /**
- * 任务详情：展示单个任务的今日、近 7 天、累计时长，以及大任务下各子任务的构成。
+ * 任务详情：展示单个任务在所选区间的时长、目标达成、区间趋势，以及大任务下各子任务的构成。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TaskDetailSheet(
-    summary: TopLevelSummary,
+    stat: TaskRangeStat,
+    range: DateRange,
+    trend: List<TrendBucket>,
+    granularity: TrendGranularity,
     today: LocalDate,
+    todayMs: Long,
+    resetHour: Int,
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val accents = rememberTaskAccents()
-    val accent = taskAccentAt(summary.task.colorIndex, accents)
+    val parentColorIndex = stat.task.colorIndex
+    val accent = taskAccentAt(parentColorIndex, accents)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val todayText = "${today.monthValue}月${today.dayOfMonth}日"
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -567,7 +760,7 @@ fun TaskDetailSheet(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = summary.task.title,
+                            text = stat.task.title,
                             style = MaterialTheme.typography.headlineMedium,
                             color = colors.onSurface,
                             maxLines = 1,
@@ -577,7 +770,7 @@ fun TaskDetailSheet(
                     }
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        text = "${Schedule.label(summary.task)} · 今日 $todayText",
+                        text = "${Schedule.label(stat.task)} · ${range.formatRange()}",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -590,33 +783,47 @@ fun TaskDetailSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                StatTile("今日", summary.todayMs, Modifier.weight(1f))
-                StatTile("近 7 天", summary.weekMs, Modifier.weight(1f))
-                StatTile("累计", summary.totalMs, Modifier.weight(1f))
+                StatTile("今日", todayMs, Modifier.weight(1f))
+                StatTile("区间", stat.rangeMs, Modifier.weight(1f))
+                StatTile("累计", stat.allTimeMs, Modifier.weight(1f))
             }
 
-            if (summary.isRunning) {
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(accent.copy(alpha = 0.11f))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            if (stat.hasGoal) {
+                Spacer(Modifier.height(16.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = colors.surfaceContainer,
                 ) {
-                    PulsingDot(color = accent, size = 7.dp)
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        text = if (summary.runningCount > 1) {
-                            "${summary.runningCount} 个任务正在计时，时长实时计入统计"
-                        } else {
-                            "正在计时，时长实时计入统计"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accent,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "每日目标 ${stat.dailyGoalMin} 分钟",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = if (stat.goalPercent >= 100) "已达成 · ${stat.goalPercent}%" else "${stat.goalPercent}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = accent,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        ProgressTrack(
+                            progress = stat.goalProgress.coerceIn(0f, 1f),
+                            color = accent,
+                            track = colors.surfaceContainerHighest,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "${stat.scheduledDays} 个计划日 × ${stat.dailyGoalMin} 分钟 = ${TimeMath.formatCompact(stat.goalMs)}；区间实际 ${TimeMath.formatCompact(stat.rangeMs)}。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            lineHeight = 16.sp,
+                        )
+                    }
                 }
             }
 
@@ -628,14 +835,14 @@ fun TaskDetailSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "近 7 天趋势",
+                    text = "区间趋势",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = colors.onSurface,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "合计 ${TimeMath.formatCompact(summary.weekMs)}",
+                    text = "按${granularity.label} · 合计 ${TimeMath.formatCompact(stat.rangeMs)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                 )
@@ -646,16 +853,16 @@ fun TaskDetailSheet(
                 shape = RoundedCornerShape(20.dp),
                 color = colors.surfaceContainer,
             ) {
-                WeekBarChart(
-                    values = summary.last7,
-                    days = (6 downTo 0).map { today.minusDays(it.toLong()) },
+                TrendBarChart(
+                    buckets = trend,
+                    today = today,
                     accent = accent,
                     barAreaHeight = 108.dp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
                 )
             }
 
-            if (summary.children.isNotEmpty() || summary.hasDirectTime) {
+            if (stat.children.isNotEmpty() || stat.ownMs > 0L) {
                 Spacer(Modifier.height(20.dp))
                 Row(
                     modifier = Modifier
@@ -671,7 +878,7 @@ fun TaskDetailSheet(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "按累计占比",
+                        text = "按区间占比",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -683,34 +890,30 @@ fun TaskDetailSheet(
                     color = colors.surfaceContainer,
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                        summary.children.sortedByDescending { it.totalMs }.forEach { child ->
+                        stat.children.sortedByDescending { it.rangeMs }.forEach { child ->
                             BreakdownRow(
                                 title = child.task.title,
-                                accent = taskAccentAt(child.task.colorIndex, accents),
-                                todayMs = child.todayMs,
-                                totalMs = child.totalMs,
-                                fraction = if (summary.totalMs > 0L) child.totalMs.toFloat() / summary.totalMs.toFloat() else 0f,
-                                running = child.running,
+                                accent = resolvedTaskAccent(child.task.colorIndex, parentColorIndex, accents),
+                                rangeMs = child.rangeMs,
+                                fraction = child.shareOfParent,
                                 subtitle = null,
                             )
                         }
-                        if (summary.hasDirectTime) {
+                        if (stat.ownMs > 0L) {
                             BreakdownRow(
                                 title = "直接记录",
                                 accent = colors.outline,
-                                todayMs = summary.ownTodayMs,
-                                totalMs = summary.ownTotalMs,
-                                fraction = if (summary.totalMs > 0L) summary.ownTotalMs.toFloat() / summary.totalMs.toFloat() else 0f,
-                                running = false,
+                                rangeMs = stat.ownMs,
+                                fraction = if (stat.rangeMs > 0L) stat.ownMs.toFloat() / stat.rangeMs.toFloat() else 0f,
                                 subtitle = "升级为大任务前的计时",
                             )
                         }
                     }
                 }
-                if (summary.hasChildren) {
+                if (stat.children.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "每个子任务独立计时，合计会自动汇总到大任务；暂停或停止互不影响。",
+                        text = "每个子任务独立计时，合计会自动汇总到大任务；开始或停止互不影响。",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                         lineHeight = 18.sp,
@@ -719,6 +922,14 @@ fun TaskDetailSheet(
                 }
             }
 
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "统计按每日${resetLabel(resetHour)}重置划分自然日，跨日计时会按自然日拆分到对应日期。",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                lineHeight = 16.sp,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -759,13 +970,12 @@ private fun StatTile(
 private fun BreakdownRow(
     title: String,
     accent: Color,
-    todayMs: Long,
-    totalMs: Long,
+    rangeMs: Long,
     fraction: Float,
-    running: Boolean,
     subtitle: String?,
 ) {
     val colors = MaterialTheme.colorScheme
+    val percent = (fraction.coerceIn(0f, 1f) * 100f).roundToInt()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -780,28 +990,14 @@ private fun BreakdownRow(
             )
             Spacer(Modifier.width(9.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (running) {
-                        Spacer(Modifier.width(6.dp))
-                        PulsingDot(color = accent, size = 5.dp)
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "计时中",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accent,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (subtitle != null) {
                     Text(
                         text = subtitle,
@@ -813,14 +1009,14 @@ private fun BreakdownRow(
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = TimeMath.formatCompact(totalMs),
+                    text = TimeMath.formatCompact(rangeMs),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.onSurface,
                     maxLines = 1,
                 )
                 Text(
-                    text = "今日 ${TimeMath.formatCompact(todayMs)}",
+                    text = "占 $percent%",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
@@ -845,6 +1041,33 @@ private fun BreakdownRow(
                         .background(accent),
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun ProgressTrack(
+    progress: Float,
+    color: Color,
+    track: Color,
+    modifier: Modifier = Modifier,
+    height: Int = 6,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height.dp)
+            .clip(CircleShape)
+            .background(track),
+    ) {
+        if (progress > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress.coerceIn(0f, 1f))
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(color),
+            )
         }
     }
 }

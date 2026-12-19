@@ -29,6 +29,8 @@ class TimeCalculatorTest {
         onceDay: Long? = null,
         sortOrder: Int = id.toInt(),
         isProject: Boolean = false,
+        createdAt: Long = 0L,
+        dailyGoalMin: Int = 0,
     ) = Task(
         id = id,
         parentId = parentId,
@@ -37,12 +39,29 @@ class TimeCalculatorTest {
         repeatMask = repeatMask,
         onceDay = onceDay,
         sortOrder = sortOrder,
-        createdAt = 0L,
+        createdAt = createdAt,
         isProject = isProject,
+        dailyGoalMin = dailyGoalMin,
     )
 
     private fun session(id: Long, taskId: Long, start: Long, end: Long? = null) =
         Session(id = id, taskId = taskId, startedAt = start, endedAt = end)
+
+    private fun rangeStats(
+        tasks: List<Task>,
+        sessions: List<Session>,
+        now: Long,
+        preset: StatsRangePreset,
+        granularity: TrendGranularity? = null,
+        resetHour: Int = 0,
+        customStart: LocalDate? = null,
+        customEnd: LocalDate? = null,
+    ): RangeStats {
+        val today = TimeMath.dayOf(now, zone, resetHour)
+        val range = RangeStatsCalculator.resolveRange(preset, today, customStart, customEnd)
+        val g = granularity ?: RangeStatsCalculator.defaultGranularity(range, preset)
+        return RangeStatsCalculator.build(tasks, sessions, now, zone, resetHour, range, g)
+    }
 
     // ---------- 时间格式 ----------
 
@@ -229,7 +248,7 @@ class TimeCalculatorTest {
         assertFalse(Schedule.label(project).isEmpty())
     }
 
-    // ---------- 跨零点拆分 ----------
+    // ---------- 跨零点 / 跨重置点拆分 ----------
 
     @Test
     fun sessionCrossingMidnightIsSplitAcrossDays() {
@@ -243,9 +262,9 @@ class TimeCalculatorTest {
         assertEquals(20L * 60_000L, day2.todayTotalMs)
         assertEquals(30L * 60_000L, day2.topLevel.single().totalMs)
 
-        val stats = TimeCalculator.buildStats(tasks, sessions, at(2026, 12, 18, 1, 0), zone)
-        assertEquals(10L * 60_000L, stats.weekDays[stats.weekDays.lastIndex - 1].totalMs)
-        assertEquals(20L * 60_000L, stats.weekDays.last().totalMs)
+        val stats = rangeStats(tasks, sessions, at(2026, 12, 18, 1, 0), StatsRangePreset.LAST_7_DAYS, TrendGranularity.DAY)
+        assertEquals(10L * 60_000L, stats.trend[stats.trend.lastIndex - 1].totalMs)
+        assertEquals(20L * 60_000L, stats.trend.last().totalMs)
     }
 
     @Test
@@ -262,38 +281,354 @@ class TimeCalculatorTest {
         assertEquals(23L * 3_600_000L, dstMidnight - dstDayStart)
     }
 
-    // ---------- 统计页聚合 ----------
+    // ---------- 修仙模式：04:00 重置 ----------
 
     @Test
-    fun statsWeekWindowAndRankingAreCorrect() {
+    fun resetHour4_movesLogicalDayBoundaryToFourAm() {
+        assertEquals(LocalDate.of(2026, 12, 18), TimeMath.dayOf(at(2026, 12, 19, 3, 59), zone, resetHour = 4))
+        assertEquals(LocalDate.of(2026, 12, 19), TimeMath.dayOf(at(2026, 12, 19, 4, 0), zone, resetHour = 4))
+        assertEquals(at(2026, 12, 19, 4, 0), TimeMath.startOfDay(LocalDate.of(2026, 12, 19), zone, resetHour = 4))
+        assertEquals(at(2026, 12, 19, 4, 0), TimeMath.firstResetAfter(at(2026, 12, 18, 23, 50), zone, resetHour = 4))
+        // 零点之后、凌晨四点之前仍属于前一个逻辑日
+        val tasks = listOf(task(1))
+        val sessions = listOf(session(1, 1, at(2026, 12, 18, 23, 0), at(2026, 12, 19, 1, 0))) // 2 小时
+        val beforeFour = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 2, 0), zone, resetHour = 4)
+        assertEquals(LocalDate.of(2026, 12, 18), beforeFour.day)
+        assertEquals(2L * 3_600_000L, beforeFour.todayTotalMs)
+        val afterFour = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 4, 1), zone, resetHour = 4)
+        assertEquals(LocalDate.of(2026, 12, 19), afterFour.day)
+        assertEquals(0L, afterFour.todayTotalMs)
+    }
+
+    @Test
+    fun resetHour4_sessionCrossingFourAmSplitsAcrossLogicalDays() {
+        val tasks = listOf(task(1))
+        val sessions = listOf(session(1, 1, at(2026, 12, 19, 3, 30), at(2026, 12, 19, 4, 30)))
+
+        val beforeReset = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 3, 50), zone, resetHour = 4)
+        assertEquals(LocalDate.of(2026, 12, 18), beforeReset.day)
+        assertEquals(20L * 60_000L, beforeReset.todayTotalMs)
+
+        val afterReset = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 4, 10), zone, resetHour = 4)
+        assertEquals(LocalDate.of(2026, 12, 19), afterReset.day)
+        assertEquals(10L * 60_000L, afterReset.todayTotalMs)
+        assertEquals(40L * 60_000L, afterReset.topLevel.single().totalMs)
+
+        val stats = RangeStatsCalculator.build(
+            tasks, sessions, at(2026, 12, 19, 5, 0), zone, resetHour = 4,
+            range = DateRange(LocalDate.of(2026, 12, 17), LocalDate.of(2026, 12, 19)),
+            granularity = TrendGranularity.DAY,
+        )
+        assertEquals(0L, stats.trend[0].totalMs)
+        assertEquals(30L * 60_000L, stats.trend[1].totalMs)
+        assertEquals(30L * 60_000L, stats.trend[2].totalMs)
+        assertEquals(60L * 60_000L, stats.totalMs)
+        assertEquals(3, stats.range.days)
+    }
+
+    @Test
+    fun resetHour4_isDstSafeAroundSpringForward() {
+        val ny = ZoneId.of("America/New_York")
+        val mar7 = LocalDate.of(2026, 3, 7)
+        val mar8Start = TimeMath.startOfDay(LocalDate.of(2026, 3, 8), ny, resetHour = 4)
+        val mar7Start = TimeMath.startOfDay(mar7, ny, resetHour = 4)
+        // 3 月 8 日凌晨 2 点进入夏令时，3 月 7 日的逻辑日只有 23 小时
+        assertEquals(23L * 3_600_000L, mar8Start - mar7Start)
+        assertEquals(mar7, TimeMath.dayOf(mar8Start - 1, ny, resetHour = 4))
+        assertEquals(LocalDate.of(2026, 3, 8), TimeMath.dayOf(mar8Start, ny, resetHour = 4))
+    }
+
+    // ---------- 统计区间与趋势 ----------
+
+    @Test
+    fun rangePresets_resolveToExpectedWindows() {
+        val today = LocalDate.of(2026, 12, 18)
+        assertEquals(DateRange(LocalDate.of(2026, 12, 12), today), StatsRangePreset.LAST_7_DAYS.defaultRange(today))
+        assertEquals(7, StatsRangePreset.LAST_7_DAYS.defaultRange(today).days)
+        assertEquals(DateRange(LocalDate.of(2026, 11, 19), today), StatsRangePreset.LAST_30_DAYS.defaultRange(today))
+        assertEquals(30, StatsRangePreset.LAST_30_DAYS.defaultRange(today).days)
+        assertEquals(DateRange(LocalDate.of(2026, 12, 1), today), StatsRangePreset.THIS_MONTH.defaultRange(today))
+        assertEquals(DateRange(LocalDate.of(2026, 1, 1), today), StatsRangePreset.THIS_YEAR.defaultRange(today))
+
+        // 自定义区间：结束日期不晚于今天；开始晚于结束时收敛到结束日
+        assertEquals(
+            DateRange(LocalDate.of(2026, 12, 10), today),
+            RangeStatsCalculator.resolveRange(
+                StatsRangePreset.CUSTOM, today,
+                customStart = LocalDate.of(2026, 12, 10),
+                customEnd = LocalDate.of(2026, 12, 25),
+            ),
+        )
+        assertEquals(
+            DateRange(today, today),
+            RangeStatsCalculator.resolveRange(
+                StatsRangePreset.CUSTOM, today,
+                customStart = LocalDate.of(2026, 12, 20),
+                customEnd = today,
+            ),
+        )
+    }
+
+    @Test
+    fun trendGranularityChoices_matchRangeSpan() {
+        val today = LocalDate.of(2026, 12, 18)
+        val last7 = DateRange(today.minusDays(6), today)
+        val last30 = DateRange(today.minusDays(29), today)
+        val year = DateRange(LocalDate.of(2026, 1, 1), today)
+        val custom100 = DateRange(today.minusDays(99), today)
+
+        assertEquals(listOf(TrendGranularity.DAY), RangeStatsCalculator.availableGranularities(last7))
+        assertEquals(listOf(TrendGranularity.DAY, TrendGranularity.WEEK), RangeStatsCalculator.availableGranularities(last30))
+        assertEquals(listOf(TrendGranularity.WEEK, TrendGranularity.MONTH), RangeStatsCalculator.availableGranularities(year))
+        assertEquals(listOf(TrendGranularity.WEEK, TrendGranularity.MONTH), RangeStatsCalculator.availableGranularities(custom100))
+
+        assertEquals(TrendGranularity.DAY, RangeStatsCalculator.defaultGranularity(last30, StatsRangePreset.LAST_30_DAYS))
+        assertEquals(TrendGranularity.MONTH, RangeStatsCalculator.defaultGranularity(year, StatsRangePreset.THIS_YEAR))
+        assertEquals(TrendGranularity.WEEK, RangeStatsCalculator.defaultGranularity(custom100, StatsRangePreset.CUSTOM))
+    }
+
+    @Test
+    fun last7Stats_aggregatesWindowAverageActiveDaysAndShares() {
         val tasks = listOf(task(1, title = "阅读", sortOrder = 1), task(2, title = "运动", sortOrder = 2))
         val sessions = listOf(
             session(1, 1, at(2026, 12, 11, 10, 0), at(2026, 12, 11, 10, 30)), // 窗口外：30 分钟
             session(2, 1, at(2026, 12, 12, 10, 0), at(2026, 12, 12, 10, 20)), // 窗口内：20 分钟
             session(3, 2, at(2026, 12, 18, 9, 0), at(2026, 12, 18, 9, 15)),   // 今天：15 分钟
         )
-        val now = at(2026, 12, 18, 12, 0)
-        val stats = TimeCalculator.buildStats(tasks, sessions, now, zone)
+        val stats = rangeStats(tasks, sessions, at(2026, 12, 18, 12, 0), StatsRangePreset.LAST_7_DAYS)
 
-        assertEquals(7, stats.weekDays.size)
-        assertEquals(LocalDate.of(2026, 12, 12), stats.weekDays.first().day)
-        assertEquals(LocalDate.of(2026, 12, 18), stats.weekDays.last().day)
-        assertEquals(35L * 60_000L, stats.weekTotalMs)
-        assertEquals(5L * 60_000L, stats.weekAverageMs)
+        assertEquals(DateRange(LocalDate.of(2026, 12, 12), LocalDate.of(2026, 12, 18)), stats.range)
+        assertEquals(7, stats.trend.size)
+        assertEquals(35L * 60_000L, stats.totalMs)
+        assertEquals(5L * 60_000L, stats.dailyAverageMs)
         assertEquals(2, stats.activeDays)
         assertEquals(65L * 60_000L, stats.allTimeMs)
+        assertEquals(35L * 60_000L, stats.trend.sumOf { it.totalMs })
 
-        // 排行按累计时长：阅读累计 50 分钟排第一（近 7 天 20 分钟），运动累计与近 7 天均为 15 分钟
-        assertEquals(1L, stats.ranking[0].task.id)
-        assertEquals(50L * 60_000L, stats.ranking[0].totalMs)
-        assertEquals(20L * 60_000L, stats.ranking[0].weekMs)
-        assertEquals(2L, stats.ranking[1].task.id)
-        assertEquals(15L * 60_000L, stats.ranking[1].weekMs)
-        assertEquals(15L * 60_000L, stats.ranking[0].todayMs + stats.ranking[1].todayMs)
+        // 区间排行：阅读 20 分钟（占 4/7），运动 15 分钟（占 3/7）
+        assertEquals(2, stats.ranked.size)
+        assertEquals(1L, stats.ranked[0].task.id)
+        assertEquals(20L * 60_000L, stats.ranked[0].rangeMs)
+        assertEquals(20f / 35f, stats.ranked[0].share, 0.0001f)
+        assertEquals(2L, stats.ranked[1].task.id)
+        assertEquals(15L * 60_000L, stats.ranked[1].rangeMs)
+        assertEquals(15f / 35f, stats.ranked[1].share, 0.0001f)
+        assertEquals(stats.ranked[0].share + stats.ranked[1].share, 1f, 0.0001f)
     }
 
     @Test
-    fun inactiveOneOffStillAppearsInStatsButNotToday() {
+    fun last30Stats_includesOlderSessionsButExcludesOutsideRange() {
+        val tasks = listOf(
+            task(1, title = "阅读", sortOrder = 0),
+            task(2, title = "运动", sortOrder = 1),
+            task(3, title = "学习", sortOrder = 2, isProject = true),
+            task(4, parentId = 3, title = "文献阅读", sortOrder = 0),
+        )
+        val sessions = listOf(
+            session(1, 1, at(2026, 11, 1, 10, 0), at(2026, 11, 1, 11, 0)),   // 30 天窗口外：60 分钟
+            session(2, 1, at(2026, 11, 20, 10, 0), at(2026, 11, 20, 10, 30)), // 窗口内：30 分钟
+            session(3, 1, at(2026, 12, 18, 10, 0), at(2026, 12, 18, 10, 15)), // 今天：15 分钟
+            session(4, 2, at(2026, 12, 10, 10, 0), at(2026, 12, 10, 10, 20)), // 20 分钟
+            session(5, 4, at(2026, 12, 18, 11, 0), at(2026, 12, 18, 11, 40)), // 子任务 40 分钟
+        )
+        val now = at(2026, 12, 18, 12, 0)
+        val stats = rangeStats(tasks, sessions, now, StatsRangePreset.LAST_30_DAYS)
+
+        assertEquals(DateRange(LocalDate.of(2026, 11, 19), LocalDate.of(2026, 12, 18)), stats.range)
+        assertEquals(30, stats.range.days)
+        assertEquals(105L * 60_000L, stats.totalMs) // 30 + 15 + 20 + 40
+        assertEquals(105L * 60_000L / 30L, stats.dailyAverageMs)
+        assertEquals(3, stats.activeDays) // 11-20、12-10、12-18
+        assertEquals(165L * 60_000L, stats.allTimeMs) // 含窗口外的 60 分钟
+        assertEquals(30, stats.trend.size)
+
+        // 子任务时长汇总进父任务，并按顶层任务计算占比
+        assertEquals(3, stats.ranked.size)
+        assertEquals(1L, stats.ranked[0].task.id)
+        assertEquals(45L * 60_000L, stats.ranked[0].rangeMs)
+        assertEquals(45f / 105f, stats.ranked[0].share, 0.0001f)
+        assertEquals(3L, stats.ranked[1].task.id)
+        assertEquals(40L * 60_000L, stats.ranked[1].rangeMs)
+        assertEquals(40f / 105f, stats.ranked[1].share, 0.0001f)
+        assertEquals(2L, stats.ranked[2].task.id)
+        assertEquals(20f / 105f, stats.ranked[2].share, 0.0001f)
+        val project = stats.ranked[1]
+        assertEquals(1, project.children.size)
+        assertEquals(40L * 60_000L, project.children[0].rangeMs)
+        assertEquals(1f, project.children[0].shareOfParent, 0.0001f)
+        assertEquals(0L, project.ownMs)
+    }
+
+    @Test
+    fun weeklyTrendBucketsSplitByNaturalWeeksAndClipRange() {
+        val tasks = listOf(task(1))
+        val sessions = listOf(
+            session(1, 1, at(2026, 12, 10, 9, 0), at(2026, 12, 10, 9, 10)),  // 周四 10m
+            session(2, 1, at(2026, 12, 13, 9, 0), at(2026, 12, 13, 9, 5)),    // 周日 5m
+            session(3, 1, at(2026, 12, 14, 9, 0), at(2026, 12, 14, 9, 20)),   // 周一 20m
+            session(4, 1, at(2026, 12, 20, 9, 0), at(2026, 12, 20, 9, 15)),   // 周日 15m
+            session(5, 1, at(2026, 12, 21, 9, 0), at(2026, 12, 21, 9, 30)),   // 周一 30m
+            session(6, 1, at(2026, 12, 23, 9, 0), at(2026, 12, 23, 9, 25)),   // 周三 25m
+        )
+        val range = DateRange(LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 23))
+        val stats = RangeStatsCalculator.build(
+            tasks, sessions, at(2026, 12, 24, 0, 0), zone, resetHour = 0, range = range, granularity = TrendGranularity.WEEK,
+        )
+
+        assertEquals(3, stats.trend.size)
+        assertEquals(LocalDate.of(2026, 12, 10), stats.trend[0].start)
+        assertEquals(LocalDate.of(2026, 12, 13), stats.trend[0].end)
+        assertEquals(15L * 60_000L, stats.trend[0].totalMs)
+        assertEquals(LocalDate.of(2026, 12, 14), stats.trend[1].start)
+        assertEquals(LocalDate.of(2026, 12, 20), stats.trend[1].end)
+        assertEquals(35L * 60_000L, stats.trend[1].totalMs)
+        assertEquals(LocalDate.of(2026, 12, 21), stats.trend[2].start)
+        assertEquals(LocalDate.of(2026, 12, 23), stats.trend[2].end)
+        assertEquals(55L * 60_000L, stats.trend[2].totalMs)
+        assertEquals(stats.totalMs, stats.trend.sumOf { it.totalMs })
+    }
+
+    @Test
+    fun monthlyTrendBucketsAggregateAcrossMonths() {
+        val tasks = listOf(task(1))
+        val sessions = listOf(
+            session(1, 1, at(2026, 11, 20, 9, 0), at(2026, 11, 20, 9, 10)),  // 10m
+            session(2, 1, at(2026, 12, 5, 9, 0), at(2026, 12, 5, 9, 20)),    // 20m
+            session(3, 1, at(2026, 12, 31, 23, 30), at(2026, 12, 31, 23, 59)), // 29m
+            session(4, 1, at(2027, 1, 1, 0, 0), at(2027, 1, 1, 0, 15)),      // 15m
+            session(5, 1, at(2027, 2, 10, 9, 0), at(2027, 2, 10, 9, 25)),    // 25m
+        )
+        val range = DateRange(LocalDate.of(2026, 11, 15), LocalDate.of(2027, 2, 10))
+        val stats = RangeStatsCalculator.build(
+            tasks, sessions, at(2027, 2, 10, 12, 0), zone, resetHour = 0, range = range, granularity = TrendGranularity.MONTH,
+        )
+
+        assertEquals(4, stats.trend.size)
+        assertEquals(LocalDate.of(2026, 11, 15), stats.trend[0].start)
+        assertEquals(LocalDate.of(2026, 11, 30), stats.trend[0].end)
+        assertEquals(10L * 60_000L, stats.trend[0].totalMs)
+        assertEquals(LocalDate.of(2026, 12, 1), stats.trend[1].start)
+        assertEquals(LocalDate.of(2026, 12, 31), stats.trend[1].end)
+        assertEquals(49L * 60_000L, stats.trend[1].totalMs)
+        assertEquals(LocalDate.of(2027, 1, 1), stats.trend[2].start)
+        assertEquals(15L * 60_000L, stats.trend[2].totalMs)
+        assertEquals(LocalDate.of(2027, 2, 1), stats.trend[3].start)
+        assertEquals(LocalDate.of(2027, 2, 10), stats.trend[3].end)
+        assertEquals(25L * 60_000L, stats.trend[3].totalMs)
+        assertEquals(stats.totalMs, stats.trend.sumOf { it.totalMs })
+    }
+
+    @Test
+    fun customRange_excludesOutOfRangeAndKeepsPartialOverlap() {
+        val tasks = listOf(task(1))
+        val sessions = listOf(
+            session(1, 1, at(2026, 12, 5, 23, 30), at(2026, 12, 6, 0, 30)), // 跨入 12-06 的 30m
+            session(2, 1, at(2026, 12, 9, 10, 0), at(2026, 12, 9, 11, 0)),   // 60m
+            session(3, 1, at(2026, 12, 11, 0, 30), at(2026, 12, 11, 1, 0)),  // 区间外
+        )
+        val stats = RangeStatsCalculator.build(
+            tasks, sessions, at(2026, 12, 18, 12, 0), zone, resetHour = 0,
+            range = DateRange(LocalDate.of(2026, 12, 6), LocalDate.of(2026, 12, 10)),
+            granularity = TrendGranularity.DAY,
+        )
+        assertEquals(90L * 60_000L, stats.totalMs)
+        assertEquals(5, stats.trend.size)
+        assertEquals(listOf(30L, 0L, 0L, 60L, 0L).map { it * 60_000L }, stats.trend.map { it.totalMs })
+        assertEquals(2, stats.activeDays)
+        assertEquals(18L * 60_000L, stats.dailyAverageMs)
+    }
+
+    // ---------- 目标与实际对比 ----------
+
+    @Test
+    fun goal_comparesActualAgainstDailyGoalTimesScheduledDays() {
+        val tasks = listOf(
+            task(1, title = "每天", sortOrder = 0, dailyGoalMin = 30, createdAt = at(2026, 12, 10, 9, 0)),
+            task(2, title = "工作日", sortOrder = 1, repeatMask = REPEAT_WEEKDAYS, dailyGoalMin = 60, createdAt = at(2026, 12, 14, 9, 0)),
+            task(3, title = "周末", sortOrder = 2, repeatMask = REPEAT_WEEKEND, dailyGoalMin = 20, createdAt = at(2026, 12, 1, 9, 0)),
+            task(4, title = "仅一次", sortOrder = 3, repeatMask = REPEAT_ONCE, onceDay = LocalDate.of(2026, 12, 16).toEpochDay(), dailyGoalMin = 45, createdAt = at(2026, 12, 16, 9, 0)),
+            task(5, title = "无目标", sortOrder = 4, createdAt = at(2026, 12, 1, 9, 0)),
+        )
+        val sessions = listOf(
+            session(1, 1, at(2026, 12, 13, 9, 0), at(2026, 12, 13, 10, 0)),    // 60m
+            session(2, 1, at(2026, 12, 18, 9, 0), at(2026, 12, 18, 10, 20)),   // 80m → 合计 140m
+            session(3, 2, at(2026, 12, 15, 9, 0), at(2026, 12, 15, 14, 30)),   // 330m
+            session(4, 3, at(2026, 12, 12, 9, 0), at(2026, 12, 12, 9, 10)),    // 10m
+            session(5, 4, at(2026, 12, 16, 9, 0), at(2026, 12, 16, 9, 45)),    // 45m
+            session(6, 5, at(2026, 12, 17, 9, 0), at(2026, 12, 17, 10, 40)),   // 100m
+        )
+        val stats = rangeStats(tasks, sessions, at(2026, 12, 18, 23, 0), StatsRangePreset.LAST_7_DAYS)
+
+        val byId = stats.taskStats.associateBy { it.task.id }
+        // 每天：7 天 × 30 分钟 = 210 分钟
+        assertEquals(7, byId.getValue(1).scheduledDays)
+        assertEquals(210L * 60_000L, byId.getValue(1).goalMs)
+        assertEquals(140L * 60_000L, byId.getValue(1).rangeMs)
+        assertEquals(67, byId.getValue(1).goalPercent)
+        // 工作日：从创建日 12-14（周一）到 12-18（周五）共 5 个计划日 × 60 分钟 = 300 分钟
+        assertEquals(5, byId.getValue(2).scheduledDays)
+        assertEquals(300L * 60_000L, byId.getValue(2).goalMs)
+        assertEquals(110, byId.getValue(2).goalPercent)
+        // 周末：12-12、12-13 两天 × 20 分钟 = 40 分钟
+        assertEquals(2, byId.getValue(3).scheduledDays)
+        assertEquals(40L * 60_000L, byId.getValue(3).goalMs)
+        assertEquals(25, byId.getValue(3).goalPercent)
+        // 仅一次：只计 1 天 × 45 分钟
+        assertEquals(1, byId.getValue(4).scheduledDays)
+        assertEquals(45L * 60_000L, byId.getValue(4).goalMs)
+        assertEquals(100, byId.getValue(4).goalPercent)
+        // 无目标不参与目标对比
+        assertFalse(byId.getValue(5).hasGoal)
+        assertEquals(0L, byId.getValue(5).goalMs)
+        assertTrue(byId.getValue(5).rangeMs > 0L)
+
+        assertEquals(4, stats.goalStats.size)
+        assertEquals((210L + 300L + 40L + 45L) * 60_000L, stats.goalTotalMs)
+        assertEquals((140L + 330L + 10L + 45L) * 60_000L, stats.goalActualMs)
+        assertEquals(88, stats.goalPercent) // 525 / 595 ≈ 88.2%
+        // 排行仍包含所有有时长的任务（含无目标的任务）
+        assertEquals(5, stats.ranked.size)
+    }
+
+    @Test
+    fun goal_withNoScheduledDayInRangeIsNotCompared() {
+        val weekendTask = task(
+            1, title = "周末阅读", repeatMask = REPEAT_WEEKEND, dailyGoalMin = 30,
+            createdAt = at(2026, 12, 1, 9, 0),
+        )
+        // 2026-12-14（周一）~ 12-18（周五）没有周末
+        val stats = RangeStatsCalculator.build(
+            listOf(weekendTask), emptyList(), at(2026, 12, 18, 12, 0), zone, resetHour = 0,
+            range = DateRange(LocalDate.of(2026, 12, 14), LocalDate.of(2026, 12, 18)),
+            granularity = TrendGranularity.DAY,
+        )
+        val stat = stats.taskStats.single()
+        assertEquals(0, stat.scheduledDays)
+        assertEquals(0L, stat.goalMs)
+        assertFalse(stat.hasGoal)
+        assertTrue(stats.goalStats.isEmpty())
+    }
+
+    @Test
+    fun goal_usesLogicalDayBoundaryWhenXianxiaModeIsOn() {
+        // 12-19 02:00 在修仙模式下仍属于 12-18 逻辑日，这天的 20 分钟计入 12-18 目标日
+        val task = task(1, title = "阅读", dailyGoalMin = 30, createdAt = at(2026, 12, 1, 9, 0))
+        val sessions = listOf(session(1, 1, at(2026, 12, 19, 1, 0), at(2026, 12, 19, 1, 20)))
+        val stats = rangeStats(
+            listOf(task), sessions, at(2026, 12, 19, 2, 0), StatsRangePreset.LAST_7_DAYS,
+            resetHour = 4,
+        )
+        assertEquals(DateRange(LocalDate.of(2026, 12, 12), LocalDate.of(2026, 12, 18)), stats.range)
+        val stat = stats.taskStats.single()
+        assertEquals(7, stat.scheduledDays) // 12-12 ~ 12-18
+        assertEquals(210L * 60_000L, stat.goalMs)
+        assertEquals(20L * 60_000L, stat.rangeMs)
+        assertEquals(LocalDate.of(2026, 12, 18), stats.trend.last().start)
+        assertEquals(20L * 60_000L, stats.trend.last().totalMs)
+    }
+
+    @Test
+    fun inactiveOneOffStillAppearsInRangeStatsButNotToday() {
         val friday = LocalDate.of(2026, 12, 18)
         val oneOff = task(1, title = "一次性任务", repeatMask = REPEAT_ONCE, onceDay = friday.toEpochDay())
         val tasks = listOf(oneOff)
@@ -303,10 +638,12 @@ class TimeCalculatorTest {
         assertTrue(today.topLevel.isEmpty())
         assertEquals(0L, today.todayTotalMs)
 
-        val stats = TimeCalculator.buildStats(tasks, sessions, at(2026, 12, 19, 9, 0), zone)
-        assertEquals(1, stats.ranking.size)
-        assertEquals(30L * 60_000L, stats.ranking.single().totalMs)
-        assertEquals(0L, stats.ranking.single().todayMs)
+        val stats = rangeStats(tasks, sessions, at(2026, 12, 19, 9, 0), StatsRangePreset.LAST_7_DAYS)
+        assertEquals(1, stats.ranked.size)
+        assertEquals(30L * 60_000L, stats.ranked.single().rangeMs)
+        assertEquals(30L * 60_000L, stats.totalMs)
         assertEquals(30L * 60_000L, stats.allTimeMs)
+        assertEquals(0L, stats.trend.last().totalMs)
+        assertEquals(30L * 60_000L, stats.trend[stats.trend.lastIndex - 1].totalMs)
     }
 }

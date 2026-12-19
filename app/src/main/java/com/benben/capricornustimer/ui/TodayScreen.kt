@@ -73,6 +73,7 @@ import com.benben.capricornustimer.ui.theme.HeroStart
 import com.benben.capricornustimer.ui.theme.HeroTextPrimary
 import com.benben.capricornustimer.ui.theme.HeroTextSecondary
 import com.benben.capricornustimer.ui.theme.rememberTaskAccents
+import com.benben.capricornustimer.ui.theme.resolvedTaskAccent
 import com.benben.capricornustimer.ui.theme.taskAccentAt
 import java.time.Instant
 import java.time.ZoneId
@@ -82,6 +83,7 @@ import java.util.Locale
 fun TodayScreen(
     today: TodayOverview,
     now: Long,
+    resetHour: Int,
     collapsedParents: Set<Long>,
     onToggleTimer: (Long) -> Unit,
     onToggleExpand: (Long) -> Unit,
@@ -97,8 +99,8 @@ fun TodayScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "brand") { BrandRow() }
-        item(key = "hero") { TodayHero(today = today, now = now) }
-        item(key = "section") { TodaySectionHeader(taskCount = today.taskCount) }
+        item(key = "hero") { TodayHero(today = today, now = now, resetHour = resetHour) }
+        item(key = "section") { TodaySectionHeader(taskCount = today.taskCount, resetHour = resetHour) }
         if (today.topLevel.isEmpty()) {
             item(key = "empty") { EmptyTodayState(onAddTask = onAddTask) }
         } else {
@@ -154,7 +156,7 @@ private fun BrandRow() {
 }
 
 @Composable
-private fun TodayHero(today: TodayOverview, now: Long) {
+private fun TodayHero(today: TodayOverview, now: Long, resetHour: Int) {
     val zone = ZoneId.systemDefault()
     val hour = Instant.ofEpochMilli(now).atZone(zone).hour
     val greeting = when (hour) {
@@ -267,7 +269,11 @@ private fun TodayHero(today: TodayOverview, now: Long) {
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "零点重置",
+                    text = if (resetHour == 0) {
+                        "零点重置"
+                    } else {
+                        "每日 ${String.format(Locale.US, "%02d:00", resetHour)} 重置"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = HeroTextSecondary.copy(alpha = 0.78f),
                 )
@@ -345,7 +351,7 @@ private fun HeroConstellation(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun TodaySectionHeader(taskCount: Int) {
+private fun TodaySectionHeader(taskCount: Int, resetHour: Int) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
@@ -361,7 +367,11 @@ private fun TodaySectionHeader(taskCount: Int) {
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "零点清零今日时长，历史累计一直保留",
+                text = if (resetHour == 0) {
+                    "零点清零今日时长，历史累计一直保留"
+                } else {
+                    "每天 ${String.format(Locale.US, "%02d:00", resetHour)} 清零今日时长，历史累计一直保留"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
@@ -732,6 +742,7 @@ private fun ChildrenPanel(
                 ChildRow(
                     child = child,
                     now = now,
+                    parentColorIndex = summary.task.colorIndex,
                     onToggleTimer = onToggleTimer,
                     onEditTask = onEditTask,
                     onDeleteTask = onDeleteTask,
@@ -778,13 +789,14 @@ private fun ChildrenPanel(
 private fun ChildRow(
     child: SubtaskSummary,
     now: Long,
+    parentColorIndex: Int,
     onToggleTimer: (Long) -> Unit,
     onEditTask: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val accents = rememberTaskAccents()
-    val accent = taskAccentAt(child.task.colorIndex, accents)
+    val accent = resolvedTaskAccent(child.task.colorIndex, parentColorIndex, accents)
     var menuOpen by remember { mutableStateOf(false) }
     val rowBackground by animateColorAsState(
         targetValue = if (child.running) accent.copy(alpha = 0.11f) else Color.Transparent,

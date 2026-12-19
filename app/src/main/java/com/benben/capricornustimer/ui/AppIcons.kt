@@ -53,6 +53,22 @@ object AppIcons {
         }
     }
 
+    val Settings: ImageVector = lineIcon("Settings") {
+        stroke(1.9f) {
+            moveTo(4f, 7f)
+            horizontalLineTo(20f)
+            moveTo(4f, 12f)
+            horizontalLineTo(20f)
+            moveTo(4f, 17f)
+            horizontalLineTo(20f)
+        }
+        fill {
+            circle(9f, 7f, 2.2f)
+            circle(15f, 12f, 2.2f)
+            circle(10f, 17f, 2.2f)
+        }
+    }
+
     val Play: ImageVector = lineIcon("Play") {
         stroke(2.2f, fill = true) {
             moveTo(8f, 5.2f)

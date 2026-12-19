@@ -29,7 +29,8 @@ class TimerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
                 once_day INTEGER,
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
-                is_project INTEGER NOT NULL DEFAULT 0
+                is_project INTEGER NOT NULL DEFAULT 0,
+                daily_goal_min INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent(),
         )
@@ -56,6 +57,9 @@ class TimerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
             db.execSQL(
                 "UPDATE tasks SET is_project = 1 WHERE id IN (SELECT DISTINCT parent_id FROM tasks WHERE parent_id IS NOT NULL)",
             )
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN daily_goal_min INTEGER NOT NULL DEFAULT 0")
         }
     }
 
@@ -93,6 +97,6 @@ class TimerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
 
     companion object {
         private const val DB_NAME = "capricornus_timer.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }

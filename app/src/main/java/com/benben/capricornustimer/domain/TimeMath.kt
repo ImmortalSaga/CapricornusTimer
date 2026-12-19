@@ -13,21 +13,39 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
-/** 纯时间计算：不依赖 Android，便于单元测试。 */
+/**
+ * 纯时间计算：不依赖 Android，便于单元测试。
+ *
+ * 所有“日”的划分都支持 [resetHour]：默认 0 表示零点重置；修仙模式为 4，表示每天 04:00 才开始新的一天。
+ * 一个逻辑日覆盖 [startOfDay(day), endOfDay(day))，即 04:00 到次日 04:00。
+ */
 object TimeMath {
 
-    fun dayOf(epochMs: Long, zone: ZoneId): LocalDate =
-        Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+    fun dayOf(epochMs: Long, zone: ZoneId, resetHour: Int = 0): LocalDate {
+        val zdt = Instant.ofEpochMilli(epochMs).atZone(zone)
+        val date = zdt.toLocalDate()
+        if (resetHour == 0) return date
+        val boundary = date.atTime(resetHour, 0).atZone(zone)
+        return if (zdt.isBefore(boundary)) date.minusDays(1) else date
+    }
 
-    fun startOfDay(day: LocalDate, zone: ZoneId): Long =
-        day.atStartOfDay(zone).toInstant().toEpochMilli()
+    fun startOfDay(day: LocalDate, zone: ZoneId, resetHour: Int = 0): Long =
+        if (resetHour == 0) {
+            day.atStartOfDay(zone).toInstant().toEpochMilli()
+        } else {
+            day.atTime(resetHour, 0).atZone(zone).toInstant().toEpochMilli()
+        }
 
-    fun endOfDay(day: LocalDate, zone: ZoneId): Long =
-        day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    fun endOfDay(day: LocalDate, zone: ZoneId, resetHour: Int = 0): Long =
+        startOfDay(day.plusDays(1), zone, resetHour)
 
-    /** 计时开始后的第一个零点；用于跨零点自动结束计时。 */
+    /** 计时开始后的第一个重置点（零点或 04:00），用于跨点自动结束计时。 */
+    fun firstResetAfter(epochMs: Long, zone: ZoneId, resetHour: Int = 0): Long =
+        endOfDay(dayOf(epochMs, zone, resetHour), zone, resetHour)
+
+    /** 兼容旧调用：零点重置时的下一个重置点。 */
     fun firstMidnightAfter(epochMs: Long, zone: ZoneId): Long =
-        endOfDay(dayOf(epochMs, zone), zone)
+        firstResetAfter(epochMs, zone, 0)
 
     /** 会话在当前时刻 [now] 的有效结束点：进行中的算到 now，尚未发生的部分不计入。 */
     fun effectiveEnd(session: Session, now: Long): Long =
@@ -43,8 +61,8 @@ object TimeMath {
         return (end - start).coerceAtLeast(0L)
     }
 
-    fun durationInDay(session: Session, day: LocalDate, now: Long, zone: ZoneId): Long =
-        overlap(session, startOfDay(day, zone), endOfDay(day, zone), now)
+    fun durationInDay(session: Session, day: LocalDate, now: Long, zone: ZoneId, resetHour: Int = 0): Long =
+        overlap(session, startOfDay(day, zone, resetHour), endOfDay(day, zone, resetHour), now)
 
     fun isRunning(session: Session, now: Long): Boolean =
         session.endedAt == null && now >= session.startedAt
