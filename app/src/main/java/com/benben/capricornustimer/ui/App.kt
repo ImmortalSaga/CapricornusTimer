@@ -74,9 +74,9 @@ fun CapricornusTimerApp(viewModel: TimerViewModel) {
     // 以秒为单位做记忆化：计时显示精确到秒，无需在 300ms 的刷新中重复聚合。
     val nowSecond = state.now / 1000L
     val zone = ZoneId.systemDefault()
-    val resetHour = state.settings.resetHour
-    val todayOverview = remember(state.tasks, state.sessions, nowSecond, resetHour) {
-        TimeCalculator.buildToday(state.tasks, state.sessions, state.now, zone, resetHour)
+    val resetMinute = state.settings.resetMinute
+    val todayOverview = remember(state.tasks, state.sessions, nowSecond, resetMinute) {
+        TimeCalculator.buildToday(state.tasks, state.sessions, state.now, zone, resetMinute)
     }
 
     LaunchedEffect(state.errorMessage) {
@@ -164,7 +164,7 @@ fun CapricornusTimerApp(viewModel: TimerViewModel) {
                         AppTab.TODAY -> TodayScreen(
                             today = todayOverview,
                             now = state.now,
-                            resetHour = resetHour,
+                            resetMinute = resetMinute,
                             collapsedParents = state.collapsedParents,
                             onToggleTimer = viewModel::toggleTimer,
                             onToggleExpand = viewModel::toggleParentExpanded,
@@ -184,13 +184,14 @@ fun CapricornusTimerApp(viewModel: TimerViewModel) {
                             tasks = state.tasks,
                             sessions = state.sessions,
                             now = state.now,
-                            resetHour = resetHour,
+                            resetMinute = resetMinute,
                         )
 
                         AppTab.SETTINGS -> SettingsScreen(
                             settings = state.settings,
                             onThemeModeChange = viewModel::setThemeMode,
                             onXianxiaChange = viewModel::setXianxiaMode,
+                            onResetMinuteChange = viewModel::setResetMinuteOfDay,
                         )
                     }
                 }
@@ -217,7 +218,7 @@ fun CapricornusTimerApp(viewModel: TimerViewModel) {
             parentColorIndex = parentColorIndex,
             defaultColorIndex = defaultColor,
             todayEpochDay = todayOverview.day.toEpochDay(),
-            resetHour = resetHour,
+            resetMinute = resetMinute,
             onDismiss = { editorRequest = null },
             onSubmit = { result ->
                 if (editing != null) {

@@ -16,32 +16,33 @@ import kotlin.math.min
 /**
  * 纯时间计算：不依赖 Android，便于单元测试。
  *
- * 所有“日”的划分都支持 [resetHour]：默认 0 表示零点重置；修仙模式为 4，表示每天 04:00 才开始新的一天。
- * 一个逻辑日覆盖 [startOfDay(day), endOfDay(day))，即 04:00 到次日 04:00。
+ * 所有“日”的划分都支持 [resetMinute]：默认 0 表示零点重置；也可设置为一天内的任意分钟数
+ * （0..1439，精确到几时几分），例如 240 表示每天 04:00 才开始新的一天。
+ * 一个逻辑日覆盖 [startOfDay(day), endOfDay(day))，即重置点到次日同一时刻。
  */
 object TimeMath {
 
-    fun dayOf(epochMs: Long, zone: ZoneId, resetHour: Int = 0): LocalDate {
+    fun dayOf(epochMs: Long, zone: ZoneId, resetMinute: Int = 0): LocalDate {
         val zdt = Instant.ofEpochMilli(epochMs).atZone(zone)
         val date = zdt.toLocalDate()
-        if (resetHour == 0) return date
-        val boundary = date.atTime(resetHour, 0).atZone(zone)
+        if (resetMinute == 0) return date
+        val boundary = date.atTime(resetMinute / 60, resetMinute % 60).atZone(zone)
         return if (zdt.isBefore(boundary)) date.minusDays(1) else date
     }
 
-    fun startOfDay(day: LocalDate, zone: ZoneId, resetHour: Int = 0): Long =
-        if (resetHour == 0) {
+    fun startOfDay(day: LocalDate, zone: ZoneId, resetMinute: Int = 0): Long =
+        if (resetMinute == 0) {
             day.atStartOfDay(zone).toInstant().toEpochMilli()
         } else {
-            day.atTime(resetHour, 0).atZone(zone).toInstant().toEpochMilli()
+            day.atTime(resetMinute / 60, resetMinute % 60).atZone(zone).toInstant().toEpochMilli()
         }
 
-    fun endOfDay(day: LocalDate, zone: ZoneId, resetHour: Int = 0): Long =
-        startOfDay(day.plusDays(1), zone, resetHour)
+    fun endOfDay(day: LocalDate, zone: ZoneId, resetMinute: Int = 0): Long =
+        startOfDay(day.plusDays(1), zone, resetMinute)
 
-    /** 计时开始后的第一个重置点（零点或 04:00），用于跨点自动结束计时。 */
-    fun firstResetAfter(epochMs: Long, zone: ZoneId, resetHour: Int = 0): Long =
-        endOfDay(dayOf(epochMs, zone, resetHour), zone, resetHour)
+    /** 计时开始后的第一个重置点（零点或用户设置的重置时刻），用于跨点自动结束计时。 */
+    fun firstResetAfter(epochMs: Long, zone: ZoneId, resetMinute: Int = 0): Long =
+        endOfDay(dayOf(epochMs, zone, resetMinute), zone, resetMinute)
 
     /** 兼容旧调用：零点重置时的下一个重置点。 */
     fun firstMidnightAfter(epochMs: Long, zone: ZoneId): Long =
@@ -61,8 +62,8 @@ object TimeMath {
         return (end - start).coerceAtLeast(0L)
     }
 
-    fun durationInDay(session: Session, day: LocalDate, now: Long, zone: ZoneId, resetHour: Int = 0): Long =
-        overlap(session, startOfDay(day, zone, resetHour), endOfDay(day, zone, resetHour), now)
+    fun durationInDay(session: Session, day: LocalDate, now: Long, zone: ZoneId, resetMinute: Int = 0): Long =
+        overlap(session, startOfDay(day, zone, resetMinute), endOfDay(day, zone, resetMinute), now)
 
     fun isRunning(session: Session, now: Long): Boolean =
         session.endedAt == null && now >= session.startedAt

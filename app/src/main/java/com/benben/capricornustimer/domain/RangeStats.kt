@@ -140,13 +140,13 @@ object RangeStatsCalculator {
         sessions: List<Session>,
         now: Long,
         zone: ZoneId,
-        resetHour: Int,
+        resetMinute: Int,
         range: DateRange,
         granularity: TrendGranularity,
     ): RangeStats {
         val days = range.days
-        val rangeStartMs = TimeMath.startOfDay(range.start, zone, resetHour)
-        val rangeEndMs = TimeMath.endOfDay(range.end, zone, resetHour)
+        val rangeStartMs = TimeMath.startOfDay(range.start, zone, resetMinute)
+        val rangeEndMs = TimeMath.endOfDay(range.end, zone, resetMinute)
         val rangeStartEpochDay = range.start.toEpochDay()
         val dayTotals = LongArray(days)
 
@@ -155,11 +155,11 @@ object RangeStatsCalculator {
             val start = max(session.startedAt, rangeStartMs)
             val end = min(TimeMath.effectiveEnd(session, now), rangeEndMs)
             if (end <= start) continue
-            var day = TimeMath.dayOf(start, zone, resetHour)
+            var day = TimeMath.dayOf(start, zone, resetMinute)
             while (!day.isAfter(range.end)) {
-                val dayStart = TimeMath.startOfDay(day, zone, resetHour)
+                val dayStart = TimeMath.startOfDay(day, zone, resetMinute)
                 if (dayStart >= end) break
-                val dayEnd = TimeMath.endOfDay(day, zone, resetHour)
+                val dayEnd = TimeMath.endOfDay(day, zone, resetMinute)
                 val overlap = min(end, dayEnd) - max(start, dayStart)
                 if (overlap > 0L) {
                     val index = (day.toEpochDay() - rangeStartEpochDay).toInt()
@@ -205,7 +205,7 @@ object RangeStatsCalculator {
             var scheduledDays = 0
             var goalMs = 0L
             if (goalMin > 0) {
-                val createdDay = TimeMath.dayOf(task.createdAt, zone, resetHour)
+                val createdDay = TimeMath.dayOf(task.createdAt, zone, resetMinute)
                 val from = if (createdDay.isAfter(range.start)) createdDay else range.start
                 var day = from
                 while (!day.isAfter(range.end)) {
@@ -240,7 +240,7 @@ object RangeStatsCalculator {
 
         return RangeStats(
             range = range,
-            today = TimeMath.dayOf(now, zone, resetHour),
+            today = TimeMath.dayOf(now, zone, resetMinute),
             totalMs = totalMs,
             dailyAverageMs = totalMs / days.toLong(),
             activeDays = dayTotals.count { it > 0L },

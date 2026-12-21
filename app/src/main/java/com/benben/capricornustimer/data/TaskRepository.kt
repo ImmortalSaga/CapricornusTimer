@@ -49,9 +49,9 @@ class TaskRepository(context: Context) {
 
     /**
      * 跨重置点自动收口：任何在上一个逻辑日开始的未结束计时，都在开始当天的下一个重置点结束
-     * （零点重置时为次日 00:00，修仙模式为次日 04:00）。这样昨天的时长完整保留，今天从零开始。
+     * （零点重置时为次日 00:00，修仙模式为用户设置的重置时刻）。这样昨天的时长完整保留，今天从零开始。
      */
-    fun reconcileOpenSessions(now: Long, resetHour: Int = 0) {
+    fun reconcileOpenSessions(now: Long, resetMinute: Int = 0) {
         val db = helper.writableDatabase
         val stale = mutableListOf<Pair<Long, Long>>()
         db.query(
@@ -66,7 +66,7 @@ class TaskRepository(context: Context) {
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
                 val startedAt = cursor.getLong(1)
-                val resetAt = TimeMath.firstResetAfter(startedAt, zone, resetHour)
+                val resetAt = TimeMath.firstResetAfter(startedAt, zone, resetMinute)
                 if (resetAt <= now) {
                     stale.add(id to resetAt)
                 }
@@ -86,7 +86,7 @@ class TaskRepository(context: Context) {
     /**
      * 新建顶层任务或子任务。
      * 往一个普通任务下添加第一个子任务时，它会自动升级为大任务；若它正在计时，会先停止。
-     * 顶层任务只能使用 8 种基础色；子任务额外允许 8..11 的父色系亮度档位。
+     * 顶层任务只能使用 16 种基础色；子任务额外允许 16..31 的父色系亮度档位。
      */
     fun addTask(
         title: String,
@@ -97,7 +97,7 @@ class TaskRepository(context: Context) {
         isProject: Boolean,
         dailyGoalMin: Int,
         now: Long,
-        resetHour: Int = 0,
+        resetMinute: Int = 0,
     ): Long {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return -1L
@@ -110,7 +110,7 @@ class TaskRepository(context: Context) {
                     put("color_index", colorIndex.coerceIn(0, TASK_COLOR_COUNT - 1))
                     put("repeat_mask", repeatMask)
                     if (repeatMask == REPEAT_ONCE) {
-                        put("once_day", onceDay ?: todayEpochDay(now, resetHour))
+                        put("once_day", onceDay ?: todayEpochDay(now, resetMinute))
                     } else {
                         putNull("once_day")
                     }
@@ -153,7 +153,7 @@ class TaskRepository(context: Context) {
         onceDay: Long?,
         dailyGoalMin: Int,
         now: Long,
-        resetHour: Int = 0,
+        resetMinute: Int = 0,
     ) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return
@@ -168,7 +168,7 @@ class TaskRepository(context: Context) {
             }
             if (!isSubtask) {
                 val newOnceDay = if (repeatMask == REPEAT_ONCE) {
-                    onceDay ?: existing.onceDay ?: todayEpochDay(now, resetHour)
+                    onceDay ?: existing.onceDay ?: todayEpochDay(now, resetMinute)
                 } else {
                     null
                 }
@@ -192,13 +192,13 @@ class TaskRepository(context: Context) {
      * 开始计时。只有“叶子任务”（普通任务或子任务）可以计时，大任务本身不计时。
      * 如果任务在当前逻辑日不在循环计划内，或已在计时，则拒绝开始。
      */
-    fun startTask(taskId: Long, now: Long, resetHour: Int = 0): Boolean {
+    fun startTask(taskId: Long, now: Long, resetMinute: Int = 0): Boolean {
         val db = helper.writableDatabase
         return db.inTransaction {
             val task = findTask(db, taskId) ?: return@inTransaction false
             if (task.isProject || countChildren(db, taskId) > 0) return@inTransaction false
             val top = if (task.parentId == null) task else findTask(db, task.parentId) ?: return@inTransaction false
-            if (!Schedule.isScheduledOn(top, TimeMath.dayOf(now, zone, resetHour))) return@inTransaction false
+            if (!Schedule.isScheduledOn(top, TimeMath.dayOf(now, zone, resetMinute))) return@inTransaction false
             if (hasOpenSession(db, taskId)) return@inTransaction false
             val values = ContentValues().apply {
                 put("task_id", taskId)
@@ -220,8 +220,8 @@ class TaskRepository(context: Context) {
         helper.close()
     }
 
-    private fun todayEpochDay(now: Long, resetHour: Int): Long =
-        TimeMath.dayOf(now, zone, resetHour).toEpochDay()
+    private fun todayEpochDay(now: Long, resetMinute: Int): Long =
+        TimeMath.dayOf(now, zone, resetMinute).toEpochDay()
 
     private fun nextSortOrder(db: SQLiteDatabase, parentId: Long?): Int {
         val sql = if (parentId == null) {

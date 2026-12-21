@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.benben.capricornustimer.data.Task
+import com.benben.capricornustimer.common.formatResetTime
 import com.benben.capricornustimer.domain.Schedule
 import com.benben.capricornustimer.domain.SubtaskSummary
 import com.benben.capricornustimer.domain.TimeMath
@@ -83,7 +84,7 @@ import java.util.Locale
 fun TodayScreen(
     today: TodayOverview,
     now: Long,
-    resetHour: Int,
+    resetMinute: Int,
     collapsedParents: Set<Long>,
     onToggleTimer: (Long) -> Unit,
     onToggleExpand: (Long) -> Unit,
@@ -99,8 +100,8 @@ fun TodayScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "brand") { BrandRow() }
-        item(key = "hero") { TodayHero(today = today, now = now, resetHour = resetHour) }
-        item(key = "section") { TodaySectionHeader(taskCount = today.taskCount, resetHour = resetHour) }
+        item(key = "hero") { TodayHero(today = today, now = now, resetMinute = resetMinute) }
+        item(key = "section") { TodaySectionHeader(taskCount = today.taskCount, resetMinute = resetMinute) }
         if (today.topLevel.isEmpty()) {
             item(key = "empty") { EmptyTodayState(onAddTask = onAddTask) }
         } else {
@@ -156,7 +157,7 @@ private fun BrandRow() {
 }
 
 @Composable
-private fun TodayHero(today: TodayOverview, now: Long, resetHour: Int) {
+private fun TodayHero(today: TodayOverview, now: Long, resetMinute: Int) {
     val zone = ZoneId.systemDefault()
     val hour = Instant.ofEpochMilli(now).atZone(zone).hour
     val greeting = when (hour) {
@@ -269,10 +270,10 @@ private fun TodayHero(today: TodayOverview, now: Long, resetHour: Int) {
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = if (resetHour == 0) {
+                    text = if (resetMinute == 0) {
                         "零点重置"
                     } else {
-                        "每日 ${String.format(Locale.US, "%02d:00", resetHour)} 重置"
+                        "每日 ${formatResetTime(resetMinute)} 重置"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = HeroTextSecondary.copy(alpha = 0.78f),
@@ -351,7 +352,7 @@ private fun HeroConstellation(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun TodaySectionHeader(taskCount: Int, resetHour: Int) {
+private fun TodaySectionHeader(taskCount: Int, resetMinute: Int) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
@@ -367,10 +368,10 @@ private fun TodaySectionHeader(taskCount: Int, resetHour: Int) {
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = if (resetHour == 0) {
+                text = if (resetMinute == 0) {
                     "零点清零今日时长，历史累计一直保留"
                 } else {
-                    "每天 ${String.format(Locale.US, "%02d:00", resetHour)} 清零今日时长，历史累计一直保留"
+                    "每天 ${formatResetTime(resetMinute)} 清零今日时长，历史累计一直保留"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,

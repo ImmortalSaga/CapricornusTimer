@@ -6,11 +6,11 @@ const val REPEAT_WEEKDAYS = 0b0011111   // 31  周一至周五
 const val REPEAT_WEEKEND = 0b1100000    // 96  周六、周日
 const val REPEAT_ONCE = 0               // 仅创建当天出现一次
 
-/** 顶层任务可选的 8 种基础色。 */
-const val TASK_COLOR_COUNT = 8
-/** 子任务可额外使用父任务同色系的 4 个亮度档位，colorIndex = 8..11。 */
+/** 顶层任务可选的 16 种基础色。 */
+const val TASK_COLOR_COUNT = 16
+/** 子任务可额外使用父任务同色系的 16 个亮度档位，colorIndex = 16..31。 */
 const val SUBTASK_SHADE_BASE = TASK_COLOR_COUNT
-const val SUBTASK_SHADE_COUNT = 4
+const val SUBTASK_SHADE_COUNT = 16
 const val TASK_COLOR_MAX = SUBTASK_SHADE_BASE + SUBTASK_SHADE_COUNT - 1
 const val MAX_DAILY_GOAL_MIN = 1440
 

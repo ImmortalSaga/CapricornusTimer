@@ -70,6 +70,7 @@ import com.benben.capricornustimer.data.TASK_COLOR_COUNT
 import com.benben.capricornustimer.data.TASK_COLOR_MAX
 import com.benben.capricornustimer.data.Task
 import com.benben.capricornustimer.common.formatRange
+import com.benben.capricornustimer.common.formatResetTime
 import com.benben.capricornustimer.domain.DateRange
 import com.benben.capricornustimer.domain.Schedule
 import com.benben.capricornustimer.domain.TaskRangeStat
@@ -96,8 +97,8 @@ data class TaskEditorResult(
     val dailyGoalMin: Int,
 )
 
-private fun resetLabel(resetHour: Int): String =
-    if (resetHour == 0) "零点" else String.format(Locale.US, "%02d:00", resetHour)
+private fun resetLabel(resetMinute: Int): String =
+    if (resetMinute == 0) "零点" else formatResetTime(resetMinute)
 
 /**
  * 新建任务 / 添加子任务 / 编辑任务共用的底部弹窗。
@@ -111,7 +112,7 @@ fun TaskEditorSheet(
     parentColorIndex: Int?,
     defaultColorIndex: Int,
     todayEpochDay: Long,
-    resetHour: Int = 0,
+    resetMinute: Int = 0,
     onDismiss: () -> Unit,
     onSubmit: (TaskEditorResult) -> Unit,
 ) {
@@ -300,51 +301,60 @@ fun TaskEditorSheet(
 
             Spacer(Modifier.height(18.dp))
             FieldLabel("标记颜色")
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                accents.forEachIndexed { index, accent ->
-                    ColorCircle(
-                        color = accent,
-                        selected = colorIndex == index,
-                        description = "${TaskAccentNames[index]}色",
-                        onClick = { colorIndex = index },
-                    )
-                }
-            }
-            if (parentBaseAccent != null) {
-                Spacer(Modifier.height(12.dp))
+            // 基础色 16 个，每行 8 个排两行，横向均匀分布填满整行。
+            val perRow = 8
+            accents.indices.chunked(perRow).forEach { rowIndices ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "同父任务色系",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "只调整亮度，保持同一色相",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant.copy(alpha = 0.82f),
+                    rowIndices.forEach { index ->
+                        ColorCircle(
+                            color = accents[index],
+                            selected = colorIndex == index,
+                            description = "${TaskAccentNames[index]}色",
+                            onClick = { colorIndex = index },
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (shade in 0 until SUBTASK_SHADE_COUNT) {
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            if (parentBaseAccent != null) {
+                Spacer(Modifier.height(2.dp))
+                Column {
+                    Text(
+                        text = "同父任务色系",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "只调整亮度，保持同一色相",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.82f),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                // 同父色系 16 档亮度，与基础色同样的 8 个/行 × 两行，圆圈大小一致、上下对齐。
+                (0 until SUBTASK_SHADE_COUNT).chunked(perRow).forEach { rowShades ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        rowShades.forEach { shade ->
                             val index = SUBTASK_SHADE_BASE + shade
                             ColorCircle(
                                 color = shadeAccent(parentBaseAccent, shade),
                                 selected = colorIndex == index,
                                 description = "同父色系 ${SubtaskShadeNames[shade]}",
                                 onClick = { colorIndex = index },
-                                diameter = 30,
                             )
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
                 }
             }
 
@@ -369,7 +379,7 @@ fun TaskEditorSheet(
                     }
                 }
                 Spacer(Modifier.height(9.dp))
-                val label = resetLabel(resetHour)
+                val label = resetLabel(resetMinute)
                 Text(
                     text = when (repeatMask) {
                         REPEAT_ONCE -> "只在创建当天出现在「今日」列表，不会每天循环。"
@@ -706,7 +716,7 @@ fun TaskDetailSheet(
     granularity: TrendGranularity,
     today: LocalDate,
     todayMs: Long,
-    resetHour: Int,
+    resetMinute: Int,
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -924,7 +934,7 @@ fun TaskDetailSheet(
 
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "统计按每日${resetLabel(resetHour)}重置划分自然日，跨日计时会按自然日拆分到对应日期。",
+                text = "统计按每日${resetLabel(resetMinute)}重置划分自然日，跨日计时会按自然日拆分到对应日期。",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
                 lineHeight = 16.sp,

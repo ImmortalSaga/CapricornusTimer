@@ -189,6 +189,19 @@ object AppIcons {
             lineTo(9.5f, 18f)
         }
     }
+
+    val Clock: ImageVector = lineIcon("Clock") {
+        stroke(1.9f) {
+            moveTo(12f, 6f)
+            verticalLineTo(12f)
+            lineTo(16f, 14f)
+        }
+        stroke(1.9f) {
+            moveTo(3.1f, 12f)
+            arcToRelative(8.9f, 8.9f, 0f, true, false, 17.8f, 0f)
+            arcToRelative(8.9f, 8.9f, 0f, true, false, -17.8f, 0f)
+        }
+    }
 }
 
 private fun lineIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =

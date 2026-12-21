@@ -62,8 +62,8 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val data = dbMutex.withLock {
                     withContext(Dispatchers.IO) {
-                        val resetHour = _uiState.value.settings.resetHour
-                        repository.reconcileOpenSessions(now, resetHour)
+                        val resetMinute = _uiState.value.settings.resetMinute
+                        repository.reconcileOpenSessions(now, resetMinute)
                         repository.loadAll()
                     }
                 }
@@ -113,6 +113,17 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         refresh()
     }
 
+    /** 修仙模式下设置每日重置时间（一天内分钟数 0..1439）。 */
+    fun setResetMinuteOfDay(minuteOfDay: Int) {
+        val current = _uiState.value.settings
+        val clamped = minuteOfDay.coerceIn(0, 1439)
+        if (current.resetMinuteOfDay == clamped) return
+        val next = current.copy(resetMinuteOfDay = clamped)
+        settingsStore.save(next)
+        _uiState.update { it.copy(settings = next) }
+        if (next.xianxiaMode) refresh()
+    }
+
     fun createTask(
         title: String,
         parentId: Long?,
@@ -122,7 +133,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         isProject: Boolean,
         dailyGoalMin: Int,
     ) {
-        mutate { repo, now, resetHour ->
+        mutate { repo, now, resetMinute ->
             repo.addTask(
                 title = title,
                 parentId = parentId,
@@ -132,7 +143,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 isProject = isProject,
                 dailyGoalMin = dailyGoalMin,
                 now = now,
-                resetHour = resetHour,
+                resetMinute = resetMinute,
             )
         }
     }
@@ -145,7 +156,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         onceDay: Long?,
         dailyGoalMin: Int,
     ) {
-        mutate { repo, now, resetHour ->
+        mutate { repo, now, resetMinute ->
             repo.updateTask(
                 taskId = taskId,
                 title = title,
@@ -154,7 +165,7 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
                 onceDay = onceDay,
                 dailyGoalMin = dailyGoalMin,
                 now = now,
-                resetHour = resetHour,
+                resetMinute = resetMinute,
             )
         }
     }
@@ -165,8 +176,8 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleTimer(taskId: Long) {
         val isRunning = _uiState.value.sessions.any { it.taskId == taskId && it.endedAt == null }
-        mutate { repo, now, resetHour ->
-            if (isRunning) repo.stopTask(taskId, now) else repo.startTask(taskId, now, resetHour)
+        mutate { repo, now, resetMinute ->
+            if (isRunning) repo.stopTask(taskId, now) else repo.startTask(taskId, now, resetMinute)
         }
     }
 
@@ -180,9 +191,9 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val data = dbMutex.withLock {
                     withContext(Dispatchers.IO) {
-                        val resetHour = _uiState.value.settings.resetHour
-                        block(repository, now, resetHour)
-                        repository.reconcileOpenSessions(now, resetHour)
+                        val resetMinute = _uiState.value.settings.resetMinute
+                        block(repository, now, resetMinute)
+                        repository.reconcileOpenSessions(now, resetMinute)
                         repository.loadAll()
                     }
                 }
@@ -203,16 +214,16 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 每 300ms 推送一次当前时间；跨过逻辑日重置点（零点或 04:00）时自动收口并刷新。 */
+    /** 每 300ms 推送一次当前时间；跨过逻辑日重置点（零点或用户设置的重置时刻）时自动收口并刷新。 */
     private fun startTicker() {
         viewModelScope.launch {
             while (isActive) {
                 delay(300L)
                 val now = System.currentTimeMillis()
                 val current = _uiState.value
-                val resetHour = current.settings.resetHour
-                val newDay = TimeMath.dayOf(now, zone, resetHour)
-                val oldDay = TimeMath.dayOf(current.now, zone, resetHour)
+                val resetMinute = current.settings.resetMinute
+                val newDay = TimeMath.dayOf(now, zone, resetMinute)
+                val oldDay = TimeMath.dayOf(current.now, zone, resetMinute)
                 if (newDay != oldDay) {
                     refresh()
                 } else {

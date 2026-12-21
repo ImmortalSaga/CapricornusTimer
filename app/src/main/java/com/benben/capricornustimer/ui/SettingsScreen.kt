@@ -24,12 +24,17 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.benben.capricornustimer.common.formatResetTime
 import com.benben.capricornustimer.data.AppSettings
 import com.benben.capricornustimer.data.ThemeMode
 
@@ -38,6 +43,7 @@ fun SettingsScreen(
     settings: AppSettings,
     onThemeModeChange: (ThemeMode) -> Unit,
     onXianxiaChange: (Boolean) -> Unit,
+    onResetMinuteChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -96,7 +102,11 @@ fun SettingsScreen(
             ThemeModeCard(settings = settings, onThemeModeChange = onThemeModeChange)
         }
         item(key = "xianxia") {
-            XianxiaModeCard(settings = settings, onXianxiaChange = onXianxiaChange)
+            XianxiaModeCard(
+                settings = settings,
+                onXianxiaChange = onXianxiaChange,
+                onResetMinuteChange = onResetMinuteChange,
+            )
         }
         item(key = "about") {
             Surface(
@@ -234,10 +244,14 @@ private fun ThemeOption(
 private fun XianxiaModeCard(
     settings: AppSettings,
     onXianxiaChange: (Boolean) -> Unit,
+    onResetMinuteChange: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val enabled = settings.xianxiaMode
-    val resetText = if (enabled) "每日 04:00" else "每日 00:00"
+    val resetMinute = settings.resetMinute
+    val resetText = if (resetMinute == 0) "每日 00:00" else "每日 ${formatResetTime(resetMinute)}"
+    var showPicker by remember { mutableStateOf(false) }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -273,7 +287,7 @@ private fun XianxiaModeCard(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "把每日重置时间推迟到次日 04:00",
+                        text = "自定义每日重置的时间",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -291,31 +305,56 @@ private fun XianxiaModeCard(
                 )
             }
             Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (enabled) colors.primaryContainer.copy(alpha = 0.65f) else colors.surfaceContainer)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // 重置时间行：点击打开时分选择器（仅在开启修仙模式时可选）。
+            Surface(
+                onClick = { if (enabled) showPicker = true },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = if (enabled) colors.primaryContainer.copy(alpha = 0.65f) else colors.surfaceContainer,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (enabled) colors.primary.copy(alpha = 0.4f) else colors.outlineVariant.copy(alpha = 0.4f),
+                ),
             ) {
-                Text(
-                    text = "当前重置时间",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = resetText,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (enabled) colors.primary else colors.onSurface,
-                    fontWeight = FontWeight.Bold,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Clock,
+                        contentDescription = null,
+                        tint = if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "重置时间",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = resetText,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.8f),
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (enabled) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            imageVector = AppIcons.ChevronRight,
+                            contentDescription = "选择时间",
+                            tint = colors.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(10.dp))
             Text(
                 text = if (enabled) {
-                    "开启后，每天凌晨 00:00–04:00 仍算作前一天：今日时长与统计会以 04:00 为界切换，跨过 04:00 时正在进行的计时会自动收口并计入前一天。"
+                    "开启后，每天以 ${formatResetTime(resetMinute)} 为界划分新的一天：此前的时间段仍算前一天，跨过 ${formatResetTime(resetMinute)} 时正在进行的计时会自动收口并计入前一天。点击上方可随时调整重置时间。"
                 } else {
                     "默认每天 00:00 切换新的一天：今日时长清零，历史累计保留；跨过 00:00 的计时会自动结束并计入前一天。"
                 },
@@ -324,5 +363,16 @@ private fun XianxiaModeCard(
                 lineHeight = 18.sp,
             )
         }
+    }
+
+    if (showPicker) {
+        ResetTimeWheelDialog(
+            initialMinute = settings.resetMinuteOfDay,
+            onDismiss = { showPicker = false },
+            onConfirm = { minute ->
+                onResetMinuteChange(minute)
+                showPicker = false
+            },
+        )
     }
 }

@@ -3,6 +3,7 @@ package com.benben.capricornustimer.common
 import com.benben.capricornustimer.domain.DateRange
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private val SHORT_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("M.d")
 private val FULL_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy.M.d")
@@ -19,3 +20,9 @@ fun DateRange.formatRange(): String =
 fun LocalDate.formatChinese(): String = format(CHINESE_DATE)
 
 fun LocalDate.formatFull(): String = format(FULL_DATE)
+
+/** 把一天内的分钟数（0..1439）格式化为 “HH:mm”。 */
+fun formatResetTime(minuteOfDay: Int): String {
+    val m = minuteOfDay.coerceIn(0, 1439)
+    return String.format(Locale.US, "%02d:%02d", m / 60, m % 60)
+}

@@ -57,10 +57,10 @@ object TimeCalculator {
         sessions: List<Session>,
         now: Long,
         zone: ZoneId,
-        resetHour: Int = 0,
+        resetMinute: Int = 0,
     ): TodayOverview {
-        val today = TimeMath.dayOf(now, zone, resetHour)
-        val all = buildSummaries(tasks, sessions, today, now, zone, resetHour)
+        val today = TimeMath.dayOf(now, zone, resetMinute)
+        val all = buildSummaries(tasks, sessions, today, now, zone, resetMinute)
         val scheduled = all.filter { Schedule.isScheduledOn(it.task, today) }
         return TodayOverview(
             day = today,
@@ -78,7 +78,7 @@ object TimeCalculator {
         today: LocalDate,
         now: Long,
         zone: ZoneId,
-        resetHour: Int = 0,
+        resetMinute: Int = 0,
     ): List<TopLevelSummary> {
         val weekDates = (6 downTo 0).map { today.minusDays(it.toLong()) }
         val sessionsByTask = sessions.groupBy { it.taskId }
@@ -87,12 +87,12 @@ object TimeCalculator {
             .sortedWith(compareBy<Task> { it.sortOrder }.thenBy { it.id })
 
         return tops.map { top ->
-            val own = rawTimes(sessionsByTask[top.id].orEmpty(), weekDates, now, zone, resetHour)
+            val own = rawTimes(sessionsByTask[top.id].orEmpty(), weekDates, now, zone, resetMinute)
             val childTasks = childrenByParent[top.id]
                 .orEmpty()
                 .sortedWith(compareBy<Task> { it.sortOrder }.thenBy { it.id })
             val childTimes = childTasks.map { child ->
-                child to rawTimes(sessionsByTask[child.id].orEmpty(), weekDates, now, zone, resetHour)
+                child to rawTimes(sessionsByTask[child.id].orEmpty(), weekDates, now, zone, resetMinute)
             }
             val childSummaries = childTimes.map { (child, raw) ->
                 SubtaskSummary(
@@ -126,7 +126,7 @@ object TimeCalculator {
         weekDates: List<LocalDate>,
         now: Long,
         zone: ZoneId,
-        resetHour: Int,
+        resetMinute: Int,
     ): RawTimes {
         var total = 0L
         val last7 = LongArray(weekDates.size)
@@ -135,7 +135,7 @@ object TimeCalculator {
             total += TimeMath.durationOf(session, now)
             if (TimeMath.isRunning(session, now)) running = true
             for (index in weekDates.indices) {
-                val ms = TimeMath.durationInDay(session, weekDates[index], now, zone, resetHour)
+                val ms = TimeMath.durationInDay(session, weekDates[index], now, zone, resetMinute)
                 if (ms > 0L) last7[index] += ms
             }
         }

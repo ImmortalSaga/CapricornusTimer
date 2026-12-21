@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.benben.capricornustimer.common.formatChinese
 import com.benben.capricornustimer.common.formatFull
 import com.benben.capricornustimer.common.formatRange
+import com.benben.capricornustimer.common.formatResetTime
 import com.benben.capricornustimer.data.Session
 import com.benben.capricornustimer.data.Task
 import com.benben.capricornustimer.domain.DateRange
@@ -82,7 +83,7 @@ fun StatsScreen(
     tasks: List<Task>,
     sessions: List<Session>,
     now: Long,
-    resetHour: Int,
+    resetMinute: Int,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -90,7 +91,7 @@ fun StatsScreen(
     val zone = remember { ZoneId.systemDefault() }
     val nowSec = now / 1000L
     val nowRounded = nowSec * 1000L
-    val today = remember(nowSec, resetHour) { TimeMath.dayOf(nowRounded, zone, resetHour) }
+    val today = remember(nowSec, resetMinute) { TimeMath.dayOf(nowRounded, zone, resetMinute) }
 
     var preset by remember { mutableStateOf(StatsRangePreset.LAST_7_DAYS) }
     var customStartDay by remember { mutableStateOf<Long?>(null) }
@@ -107,11 +108,11 @@ fun StatsScreen(
     val availableGranularities = remember(range) { RangeStatsCalculator.availableGranularities(range) }
     val granularity = granularityOverride?.takeIf { it in availableGranularities }
         ?: RangeStatsCalculator.defaultGranularity(range, preset)
-    val stats = remember(tasks, sessions, nowSec, resetHour, range, granularity) {
-        RangeStatsCalculator.build(tasks, sessions, nowRounded, zone, resetHour, range, granularity)
+    val stats = remember(tasks, sessions, nowSec, resetMinute, range, granularity) {
+        RangeStatsCalculator.build(tasks, sessions, nowRounded, zone, resetMinute, range, granularity)
     }
-    val todayOverview = remember(tasks, sessions, nowSec, resetHour) {
-        TimeCalculator.buildToday(tasks, sessions, nowRounded, zone, resetHour)
+    val todayOverview = remember(tasks, sessions, nowSec, resetMinute) {
+        TimeCalculator.buildToday(tasks, sessions, nowRounded, zone, resetMinute)
     }
 
     LazyColumn(
@@ -154,7 +155,7 @@ fun StatsScreen(
             )
         }
         item(key = "overview") {
-            RangeOverviewCard(stats = stats, preset = preset, today = today, resetHour = resetHour)
+            RangeOverviewCard(stats = stats, preset = preset, today = today)
         }
         item(key = "trend") {
             TrendCard(
@@ -222,7 +223,7 @@ fun StatsScreen(
             }
             item(key = "footer") {
                 Text(
-                    text = "统计按每日${resetWord(resetHour)}划分自然日，跨日计时会自动拆分到对应日期；历史累计不受区间影响。",
+                    text = "统计按每日${resetWord(resetMinute)}划分自然日，跨日计时会自动拆分到对应日期；历史累计不受区间影响。",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -236,7 +237,7 @@ fun StatsScreen(
 
     val detailStat = detailTaskId?.let { id -> stats.taskStats.firstOrNull { it.task.id == id } }
     if (detailStat != null) {
-        val detailTrend = remember(detailStat.task.id, tasks, sessions, nowSec, resetHour, range, granularity) {
+        val detailTrend = remember(detailStat.task.id, tasks, sessions, nowSec, resetMinute, range, granularity) {
             val ids = buildSet {
                 add(detailStat.task.id)
                 detailStat.children.forEach { add(it.task.id) }
@@ -248,7 +249,7 @@ fun StatsScreen(
                 sessions = subSessions,
                 now = nowRounded,
                 zone = zone,
-                resetHour = resetHour,
+                resetMinute = resetMinute,
                 range = range,
                 granularity = granularity,
             ).trend
@@ -261,7 +262,7 @@ fun StatsScreen(
             granularity = granularity,
             today = today,
             todayMs = detailTodayMs,
-            resetHour = resetHour,
+            resetMinute = resetMinute,
             onDismiss = { detailTaskId = null },
         )
     }
@@ -338,8 +339,8 @@ private fun LocalDate.toPickerMillis(): Long =
 private fun Long.toPickerDate(): LocalDate =
     Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()
 
-private fun resetWord(resetHour: Int): String =
-    if (resetHour == 0) "零点" else String.format(Locale.US, "%02d:00", resetHour)
+private fun resetWord(resetMinute: Int): String =
+    if (resetMinute == 0) "零点" else formatResetTime(resetMinute)
 
 private fun formatPercent(share: Float): String {
     val percent = share.coerceIn(0f, 1f) * 100f
@@ -512,7 +513,6 @@ private fun RangeOverviewCard(
     stats: RangeStats,
     preset: StatsRangePreset,
     today: LocalDate,
-    resetHour: Int,
 ) {
     val colors = MaterialTheme.colorScheme
     val title = when (preset) {

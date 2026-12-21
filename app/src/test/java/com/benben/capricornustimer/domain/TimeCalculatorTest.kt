@@ -53,14 +53,14 @@ class TimeCalculatorTest {
         now: Long,
         preset: StatsRangePreset,
         granularity: TrendGranularity? = null,
-        resetHour: Int = 0,
+        resetMinute: Int = 0,
         customStart: LocalDate? = null,
         customEnd: LocalDate? = null,
     ): RangeStats {
-        val today = TimeMath.dayOf(now, zone, resetHour)
+        val today = TimeMath.dayOf(now, zone, resetMinute)
         val range = RangeStatsCalculator.resolveRange(preset, today, customStart, customEnd)
         val g = granularity ?: RangeStatsCalculator.defaultGranularity(range, preset)
-        return RangeStatsCalculator.build(tasks, sessions, now, zone, resetHour, range, g)
+        return RangeStatsCalculator.build(tasks, sessions, now, zone, resetMinute, range, g)
     }
 
     // ---------- 时间格式 ----------
@@ -285,17 +285,17 @@ class TimeCalculatorTest {
 
     @Test
     fun resetHour4_movesLogicalDayBoundaryToFourAm() {
-        assertEquals(LocalDate.of(2026, 12, 18), TimeMath.dayOf(at(2026, 12, 19, 3, 59), zone, resetHour = 4))
-        assertEquals(LocalDate.of(2026, 12, 19), TimeMath.dayOf(at(2026, 12, 19, 4, 0), zone, resetHour = 4))
-        assertEquals(at(2026, 12, 19, 4, 0), TimeMath.startOfDay(LocalDate.of(2026, 12, 19), zone, resetHour = 4))
-        assertEquals(at(2026, 12, 19, 4, 0), TimeMath.firstResetAfter(at(2026, 12, 18, 23, 50), zone, resetHour = 4))
+        assertEquals(LocalDate.of(2026, 12, 18), TimeMath.dayOf(at(2026, 12, 19, 3, 59), zone, resetMinute = 240))
+        assertEquals(LocalDate.of(2026, 12, 19), TimeMath.dayOf(at(2026, 12, 19, 4, 0), zone, resetMinute = 240))
+        assertEquals(at(2026, 12, 19, 4, 0), TimeMath.startOfDay(LocalDate.of(2026, 12, 19), zone, resetMinute = 240))
+        assertEquals(at(2026, 12, 19, 4, 0), TimeMath.firstResetAfter(at(2026, 12, 18, 23, 50), zone, resetMinute = 240))
         // 零点之后、凌晨四点之前仍属于前一个逻辑日
         val tasks = listOf(task(1))
         val sessions = listOf(session(1, 1, at(2026, 12, 18, 23, 0), at(2026, 12, 19, 1, 0))) // 2 小时
-        val beforeFour = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 2, 0), zone, resetHour = 4)
+        val beforeFour = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 2, 0), zone, resetMinute = 240)
         assertEquals(LocalDate.of(2026, 12, 18), beforeFour.day)
         assertEquals(2L * 3_600_000L, beforeFour.todayTotalMs)
-        val afterFour = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 4, 1), zone, resetHour = 4)
+        val afterFour = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 4, 1), zone, resetMinute = 240)
         assertEquals(LocalDate.of(2026, 12, 19), afterFour.day)
         assertEquals(0L, afterFour.todayTotalMs)
     }
@@ -305,17 +305,17 @@ class TimeCalculatorTest {
         val tasks = listOf(task(1))
         val sessions = listOf(session(1, 1, at(2026, 12, 19, 3, 30), at(2026, 12, 19, 4, 30)))
 
-        val beforeReset = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 3, 50), zone, resetHour = 4)
+        val beforeReset = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 3, 50), zone, resetMinute = 240)
         assertEquals(LocalDate.of(2026, 12, 18), beforeReset.day)
         assertEquals(20L * 60_000L, beforeReset.todayTotalMs)
 
-        val afterReset = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 4, 10), zone, resetHour = 4)
+        val afterReset = TimeCalculator.buildToday(tasks, sessions, at(2026, 12, 19, 4, 10), zone, resetMinute = 240)
         assertEquals(LocalDate.of(2026, 12, 19), afterReset.day)
         assertEquals(10L * 60_000L, afterReset.todayTotalMs)
         assertEquals(40L * 60_000L, afterReset.topLevel.single().totalMs)
 
         val stats = RangeStatsCalculator.build(
-            tasks, sessions, at(2026, 12, 19, 5, 0), zone, resetHour = 4,
+            tasks, sessions, at(2026, 12, 19, 5, 0), zone, resetMinute = 240,
             range = DateRange(LocalDate.of(2026, 12, 17), LocalDate.of(2026, 12, 19)),
             granularity = TrendGranularity.DAY,
         )
@@ -330,12 +330,12 @@ class TimeCalculatorTest {
     fun resetHour4_isDstSafeAroundSpringForward() {
         val ny = ZoneId.of("America/New_York")
         val mar7 = LocalDate.of(2026, 3, 7)
-        val mar8Start = TimeMath.startOfDay(LocalDate.of(2026, 3, 8), ny, resetHour = 4)
-        val mar7Start = TimeMath.startOfDay(mar7, ny, resetHour = 4)
+        val mar8Start = TimeMath.startOfDay(LocalDate.of(2026, 3, 8), ny, resetMinute = 240)
+        val mar7Start = TimeMath.startOfDay(mar7, ny, resetMinute = 240)
         // 3 月 8 日凌晨 2 点进入夏令时，3 月 7 日的逻辑日只有 23 小时
         assertEquals(23L * 3_600_000L, mar8Start - mar7Start)
-        assertEquals(mar7, TimeMath.dayOf(mar8Start - 1, ny, resetHour = 4))
-        assertEquals(LocalDate.of(2026, 3, 8), TimeMath.dayOf(mar8Start, ny, resetHour = 4))
+        assertEquals(mar7, TimeMath.dayOf(mar8Start - 1, ny, resetMinute = 240))
+        assertEquals(LocalDate.of(2026, 3, 8), TimeMath.dayOf(mar8Start, ny, resetMinute = 240))
     }
 
     // ---------- 统计区间与趋势 ----------
@@ -472,7 +472,7 @@ class TimeCalculatorTest {
         )
         val range = DateRange(LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 23))
         val stats = RangeStatsCalculator.build(
-            tasks, sessions, at(2026, 12, 24, 0, 0), zone, resetHour = 0, range = range, granularity = TrendGranularity.WEEK,
+            tasks, sessions, at(2026, 12, 24, 0, 0), zone, resetMinute = 0, range = range, granularity = TrendGranularity.WEEK,
         )
 
         assertEquals(3, stats.trend.size)
@@ -500,7 +500,7 @@ class TimeCalculatorTest {
         )
         val range = DateRange(LocalDate.of(2026, 11, 15), LocalDate.of(2027, 2, 10))
         val stats = RangeStatsCalculator.build(
-            tasks, sessions, at(2027, 2, 10, 12, 0), zone, resetHour = 0, range = range, granularity = TrendGranularity.MONTH,
+            tasks, sessions, at(2027, 2, 10, 12, 0), zone, resetMinute = 0, range = range, granularity = TrendGranularity.MONTH,
         )
 
         assertEquals(4, stats.trend.size)
@@ -527,7 +527,7 @@ class TimeCalculatorTest {
             session(3, 1, at(2026, 12, 11, 0, 30), at(2026, 12, 11, 1, 0)),  // 区间外
         )
         val stats = RangeStatsCalculator.build(
-            tasks, sessions, at(2026, 12, 18, 12, 0), zone, resetHour = 0,
+            tasks, sessions, at(2026, 12, 18, 12, 0), zone, resetMinute = 0,
             range = DateRange(LocalDate.of(2026, 12, 6), LocalDate.of(2026, 12, 10)),
             granularity = TrendGranularity.DAY,
         )
@@ -598,7 +598,7 @@ class TimeCalculatorTest {
         )
         // 2026-12-14（周一）~ 12-18（周五）没有周末
         val stats = RangeStatsCalculator.build(
-            listOf(weekendTask), emptyList(), at(2026, 12, 18, 12, 0), zone, resetHour = 0,
+            listOf(weekendTask), emptyList(), at(2026, 12, 18, 12, 0), zone, resetMinute = 0,
             range = DateRange(LocalDate.of(2026, 12, 14), LocalDate.of(2026, 12, 18)),
             granularity = TrendGranularity.DAY,
         )
@@ -616,7 +616,7 @@ class TimeCalculatorTest {
         val sessions = listOf(session(1, 1, at(2026, 12, 19, 1, 0), at(2026, 12, 19, 1, 20)))
         val stats = rangeStats(
             listOf(task), sessions, at(2026, 12, 19, 2, 0), StatsRangePreset.LAST_7_DAYS,
-            resetHour = 4,
+            resetMinute = 240,
         )
         assertEquals(DateRange(LocalDate.of(2026, 12, 12), LocalDate.of(2026, 12, 18)), stats.range)
         val stat = stats.taskStats.single()
@@ -645,5 +645,25 @@ class TimeCalculatorTest {
         assertEquals(30L * 60_000L, stats.allTimeMs)
         assertEquals(0L, stats.trend.last().totalMs)
         assertEquals(30L * 60_000L, stats.trend[stats.trend.lastIndex - 1].totalMs)
+    }
+
+    @Test
+    fun resetMinute_arbitraryTime_supportsHourAndMinuteGranularity() {
+        // 04:30 重置 = 270 分钟。03:59 属于前一天，04:30 属于当天。
+        assertEquals(LocalDate.of(2026, 12, 18), TimeMath.dayOf(at(2026, 12, 19, 4, 29), zone, 270))
+        assertEquals(LocalDate.of(2026, 12, 19), TimeMath.dayOf(at(2026, 12, 19, 4, 30), zone, 270))
+        assertEquals(at(2026, 12, 19, 4, 30), TimeMath.startOfDay(LocalDate.of(2026, 12, 19), zone, 270))
+        assertEquals(at(2026, 12, 19, 4, 30), TimeMath.firstResetAfter(at(2026, 12, 18, 23, 50), zone, 270))
+    }
+
+    @Test
+    fun resetMinute_arbitraryTime_splitsCrossingSession() {
+        val task = task(1, title = "阅读")
+        // 04:00 开始，跨过 04:30 重置点到 05:00：30 分钟计入 12-18，30 分钟计入 12-19。
+        val sessions = listOf(session(1, 1, at(2026, 12, 19, 4, 0), at(2026, 12, 19, 5, 0)))
+        val before = TimeCalculator.buildToday(listOf(task), sessions, at(2026, 12, 19, 4, 10), zone, 270)
+        assertEquals(10L * 60_000L, before.todayTotalMs) // 尚未到重置点，只算到今天 04:10
+        val after = TimeCalculator.buildToday(listOf(task), sessions, at(2026, 12, 19, 5, 0), zone, 270)
+        assertEquals(30L * 60_000L, after.todayTotalMs) // 重置点之后的 30 分钟
     }
 }
